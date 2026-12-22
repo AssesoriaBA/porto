@@ -1,0 +1,8 @@
+# Dados de leads e conteúdo interno nunca vão para o GitHub
+privado/
+export/
+carga*.sql
+*.jsonl
+*.csv
+.DS_Store
+node_modules/
