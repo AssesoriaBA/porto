@@ -37,10 +37,12 @@ const kv = v => v ? (v >= 1e6 ? (v / 1e6).toLocaleString('pt-BR') + ' mi' : Math
 const first = x => { const nm = (x.nome || '').trim(); if (/^(sem nome|cliente)\b/i.test(nm)) return ''; const p = nm.split(/\s+/)[0] || ''; return p ? p[0].toUpperCase() + p.slice(1).toLowerCase() : '' };
 const sauda = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia!' : h < 18 ? 'Boa tarde!' : 'Boa noite!' };
 const evs = x => Array.isArray(x.eventos) ? x.eventos : [];
-const nLig = x => evs(x).filter(e => e.tipo === 'ligacao').length;
-const ligHoje = x => evs(x).some(e => e.tipo === 'ligacao' && evDay(e.t) === hoje());
+// Ligação do discador que deu linha bloqueada não tocou: não conta como ligação nem como contato.
+const ligOk = e => e.tipo === 'ligacao' && !e.bloq;
+const nLig = x => evs(x).filter(ligOk).length;
+const ligHoje = x => evs(x).some(e => ligOk(e) && evDay(e.t) === hoje());
 const INTER = ['ligacao', 'atendeu', 'whats'];
-const firstInt = x => evs(x).filter(e => INTER.includes(e.tipo)).map(e => new Date(e.t)).sort((a, b) => a - b)[0] || null;
+const firstInt = x => evs(x).filter(e => INTER.includes(e.tipo) && !e.bloq).map(e => new Date(e.t)).sort((a, b) => a - b)[0] || null;
 const lastEv = x => evs(x).map(e => new Date(e.t)).sort((a, b) => b - a)[0] || chegouDate(x);
 const fullOf = r => (cfg.equipe.find(e => e.n === r) || cfg.equipe.find(e => e.n === me) || cfg.equipe[0] || { full: 'Bruno Albino' }).full;
 const fmtT = t => { const d = new Date(t); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) };
@@ -144,7 +146,7 @@ const ownO = () => cfg.origemPropria || 'Nosso anúncio';
 const gastos = () => Array.isArray(cfg.anuncioGastos) ? cfg.anuncioGastos : [];
 // Situação do contato no tráfego pago. Sem marcação, vale o que o histórico mostra.
 const CONTATOS = [['conversando', 'Conversando'], ['sem_resposta', 'Chamei, sem resposta'], ['formulario', 'Só no formulário']];
-const contatoDe = x => (x.contato === 'me_chamou' ? 'conversando' : x.contato) || (evs(x).some(e => e.tipo === 'atendeu') ? 'conversando' : evs(x).some(e => e.tipo === 'ligacao' || e.tipo === 'whats') ? 'sem_resposta' : 'formulario');
+const contatoDe = x => (x.contato === 'me_chamou' ? 'conversando' : x.contato) || (evs(x).some(e => e.tipo === 'atendeu') ? 'conversando' : evs(x).some(e => ligOk(e) || e.tipo === 'whats') ? 'sem_resposta' : 'formulario');
 const contatoLbl = k => (CONTATOS.find(c => c[0] === k) || ['', ''])[1];
 let nosF = '', nosA = '';
 const comSituacao = x => x.origem === ownO() || x.origem === 'Assina Aí';
@@ -320,7 +322,7 @@ const temWhats = x => !!x.wa_enviado || evs(x).some(e => e.tipo === 'whats');
 const conversando = x => contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu');
 const semContato = x => nLig(x) === 0 && !temWhats(x) && !conversando(x) && contatoDe(x) === 'formulario';
 const FRENTE = ['Novo', 'Tentando contato'];
-const fezHoje = x => evs(x).some(e => INTER.includes(e.tipo) && evDay(e.t) === hoje());
+const fezHoje = x => evs(x).some(e => INTER.includes(e.tipo) && !e.bloq && evDay(e.t) === hoje());
 function diaADia() {
   const a = vis().filter(ativo).filter(passaDiaF), d = hoje(), m = cfg.meta || 6;
   const ret = x => x.retorno && x.retorno <= d, futuro = x => x.retorno && x.retorno > d;
@@ -669,7 +671,7 @@ function drawer() {
     <div style="margin-top:8px">${evs(x).slice().reverse().map(e => `<div class="ev"><time>${fmtT(e.t)}</time><div>${esc(lbl(e))}${e.por ? ` <span class="note">· ${esc(e.por)}</span>` : ''}</div></div>`).join('') || '<p class="note">Sem registros ainda.</p>'}</div></div>
   </div>`;
 }
-function lbl(e) { return { ligacao: 'Ligação', atendeu: 'Atendeu a ligação', whats: 'WhatsApp enviado', criado: 'Lead cadastrado' + (e.v ? ' · ' + e.v : ''), contato: 'Situação do contato: ' + (e.v || '') }[e.tipo] || (e.tipo === 'etapa' ? 'Etapa: ' + e.v : e.tipo === 'arquivo' ? 'Arquivado: ' + e.v : e.tipo === 'bolsao' ? `Pego do bolsão: ${e.de || 'sem dono'} → ${e.para}` : e.tipo === 'consultor' ? 'Consultor: ' + e.v : e.tipo === 'nota' ? e.v : (e.v || e.tipo)) }
+function lbl(e) { return { ligacao: e.bloq ? 'Discador: linha bloqueada (não tocou)' : 'Ligação' + (e.via === 'discador' ? ' pelo discador' : ''), atendeu: 'Atendeu a ligação', whats: 'WhatsApp enviado', criado: 'Lead cadastrado' + (e.v ? ' · ' + e.v : ''), contato: 'Situação do contato: ' + (e.v || '') }[e.tipo] || (e.tipo === 'etapa' ? 'Etapa: ' + e.v : e.tipo === 'arquivo' ? 'Arquivado: ' + e.v : e.tipo === 'bolsao' ? `Pego do bolsão: ${e.de || 'sem dono'} → ${e.para}` : e.tipo === 'consultor' ? 'Consultor: ' + e.v : e.tipo === 'nota' ? e.v : (e.v || e.tipo)) }
 const emDias = d => { const t = new Date(); t.setDate(t.getDate() + d); return ymd(t) };
 function openDr(id) { if (view === 'dia' && (window.__fila || []).includes(id) && !(window.__filaSnap || []).includes(id)) window.__filaSnap = [...window.__fila]; if (view !== 'dia') window.__filaSnap = []; openId = id; drawer(); $('dr').scrollTop = 0; $('dr').classList.add('on'); $('ov').classList.add('on') }
 function closeDr() { openId = null; $('dr').classList.remove('on'); $('ov').classList.remove('on') }
@@ -783,7 +785,7 @@ document.addEventListener('click', async e => {
   if (!x) return;
   const act = t.dataset.act;
   if (act === 'lig') { const p = { eventos: addEv(x, 'ligacao') }; if (x.etapa === 'Novo') { p.etapa = 'Tentando contato'; p.__se = { etapa: 'Novo' }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Tentando contato', ...(me ? { por: me } : {}) }] } save(openId, p); drawer() }
-  if (act === 'undo') { const a = evs(x).slice(); for (let i = a.length - 1; i >= 0; i--) if (a[i].tipo === 'ligacao') { a.splice(i, 1); break } save(openId, { eventos: a }); drawer() }
+  if (act === 'undo') { const a = evs(x).slice(); for (let i = a.length - 1; i >= 0; i--) if (ligOk(a[i])) { a.splice(i, 1); break } save(openId, { eventos: a }); drawer() }
   if (act === 'at') { const p = { eventos: addEv(x, 'atendeu') }; if (x.etapa === 'Novo' || x.etapa === 'Tentando contato') { p.etapa = 'Em atendimento'; p.__se = { etapa: x.etapa }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Em atendimento', ...(me ? { por: me } : {}) }] } save(openId, p); drawer() }
   if (act === 'nota') { const v = $('nota').value.trim(); if (v) { save(openId, { eventos: addEv(x, 'nota', v) }); drawer() } }
   if (t.closest('[data-ligar]') || t.closest('[data-wazap]')) {
