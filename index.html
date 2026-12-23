@@ -250,6 +250,21 @@ pre.out{background:var(--soft);border-radius:8px;padding:14px;white-space:pre-wr
 .ev time{color:var(--mut)}
 .chips button{min-height:32px;padding:4px 10px;font-weight:500;border:1px solid var(--line);background:var(--card)}
 .chips button.on{background:var(--g);color:#fff;border-color:var(--g)}
+.steps{display:flex;list-style:none;padding:4px 0 0;margin:0;overflow-x:auto}
+.steps li{flex:1 1 0;min-width:72px;position:relative}
+.steps li:not(:last-child)::after{content:"";position:absolute;top:16px;left:calc(50% + 17px);right:calc(-50% + 17px);height:3px;border-radius:2px;background:var(--line)}
+.steps li.done:not(:last-child)::after{background:var(--hl)}
+.steps button{background:none;border:0;padding:0 2px;min-height:0;width:100%;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;font-weight:500;line-height:1.25;color:var(--mut);text-align:center}
+.steps button *{pointer-events:none}
+.steps i{width:34px;height:34px;border-radius:50%;border:2px solid var(--line);background:var(--card);display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;font-size:14px;color:var(--mut);transition:transform .15s}
+.steps button:hover i{border-color:var(--hl);transform:scale(1.06)}
+.steps li.done i{background:var(--hl);border-color:var(--hl);color:#fff}
+.steps li.done button{color:var(--ink)}
+.steps li.on i{background:var(--pb);border-color:var(--pb);color:#fff;box-shadow:0 0 0 5px light-dark(#cfe5fa,#163a5c)}
+.steps li.on button{color:var(--ink);font-weight:700}
+.steps.arq{opacity:.5}
+.arqbox{margin-top:12px;padding:10px 12px;border-radius:10px;border:1px solid var(--cor);background:light-dark(#fff3f0,#2e1915);display:flex;gap:10px;align-items:center;justify-content:space-between}
+.btnarq{background:transparent;border:1px solid var(--cor);color:light-dark(#b23a26,#ff9c8a);min-height:36px}
 .qa{display:flex;gap:8px;flex-wrap:wrap}
 .qa a,.qa button{min-height:46px;padding:10px 18px;border-radius:8px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;font-size:16px}
 .qa a.p{color:#fff}
