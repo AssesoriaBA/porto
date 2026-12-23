@@ -146,7 +146,8 @@ const ownO = () => cfg.origemPropria || 'Nosso anúncio';
 const gastos = () => Array.isArray(cfg.anuncioGastos) ? cfg.anuncioGastos : [];
 // Situação do contato no tráfego pago. Sem marcação, vale o que o histórico mostra.
 const CONTATOS = [['conversando', 'Conversando'], ['sem_resposta', 'Chamei, sem resposta'], ['formulario', 'Só no formulário']];
-const contatoDe = x => (x.contato === 'me_chamou' ? 'conversando' : x.contato) || (evs(x).some(e => e.tipo === 'atendeu') ? 'conversando' : evs(x).some(e => ligOk(e) || e.tipo === 'whats') ? 'sem_resposta' : 'formulario');
+// "Formulário" gravado na ficha não vale se já houve ligação, mensagem ou atendimento.
+const contatoDe = x => (x.contato === 'me_chamou' ? 'conversando' : x.contato === 'formulario' && evs(x).some(e => ligOk(e) || e.tipo === 'whats' || e.tipo === 'atendeu') ? '' : x.contato) || (evs(x).some(e => e.tipo === 'atendeu') ? 'conversando' : evs(x).some(e => ligOk(e) || e.tipo === 'whats') ? 'sem_resposta' : 'formulario');
 const contatoLbl = k => (CONTATOS.find(c => c[0] === k) || ['', ''])[1];
 let nosF = '', nosA = '';
 const comSituacao = x => x.origem === ownO() || x.origem === 'Assina Aí';
@@ -286,8 +287,19 @@ function linhaLead(x, o = {}) {
 const tabLeads = (l, vazio, o = {}) => `<div class="tbl scroll"><table class="stack">${TH_LEADS(o.extraTh || '')}<tbody>${l.map(x => linhaLead(x, o)).join('') || `<tr><td colspan="${12 + (o.extraTh ? 1 : 0)}">${vazio}</td></tr>`}</tbody></table></div>`;
 // Linha bloqueada no discador: texto pronto da primeira mensagem (aparece na ficha como sugerida).
 const bloqDe = x => { const B = DISC.bloqueados || {}, lista = Array.isArray(B.lista) ? B.lista : []; return lista.find(o => o.id === x.id || o.id === x.wa) };
+// Resultado mais recente do discador: a última ligação dele, ou Atendeu se a pessoa atendeu depois (pelo discador ou anotado à mão).
+const porT = (p, q) => String(q.t).localeCompare(String(p.t));
+const ultDisc = x => evs(x).filter(e => e.tipo === 'ligacao' && e.via === 'discador').sort(porT)[0];
+const ultAt = x => evs(x).filter(e => e.tipo === 'atendeu').sort(porT)[0];
+function resDisc(x) {
+  const l = ultDisc(x), a = ultAt(x);
+  if (a && (!l || String(a.t) >= String(l.t))) return 'atendeu';
+  if (l ? l.bloq : bloqDe(x)) return 'bloq';
+  return 'nao';
+}
+const atendeuDepoisBloq = x => { const b = evs(x).filter(e => e.tipo === 'ligacao' && e.bloq).map(e => String(e.t)).sort()[0], a = ultAt(x); return !!(a && (!b || String(a.t) >= b)) };
 function msgBloq(x) {
-  const B = DISC.bloqueados || {}, tx = B.textos || {}, o = bloqDe(x); if (!o || evs(x).some(e => e.tipo === 'whats' && e.v === 'bloq')) return ''; const t = tx[o.grupo]; if (!t) return '';
+  const B = DISC.bloqueados || {}, tx = B.textos || {}, o = bloqDe(x); if (!o || atendeuDepoisBloq(x) || evs(x).some(e => e.tipo === 'whats' && e.v === 'bloq')) return ''; const t = tx[o.grupo]; if (!t) return '';
   return t.replace(/\{cumprimento\}/g, sauda().replace('!', '')).replace(/\{nome\}/g, o.chamar || first(x) || '').replace(/,\s*!/g, '!').replace(/\{consultor\}/g, fullOf(me || x.responsavel));
 }
 const fromC2S = x => !!x.c2s || ['Anúncio Facebook', 'Anúncio Instagram', 'Instagram', 'WhatsApp'].includes(x.origem);
@@ -452,13 +464,13 @@ function discador() {
   // Leads chamados: mesma tabela do Tráfego pago. Clique abre a ficha, com a mensagem sugerida.
   const B = DISC.bloqueados || {}, lista = Array.isArray(B.lista) ? B.lista : [];
   const qualDe = x => { const n = evs(x).filter(e => e.tipo === 'nota' && /^Discador: /.test(e.v || '')).sort((p, q) => String(q.t).localeCompare(String(p.t)))[0]; return n ? n.v.replace('Discador: ', '') : '' };
-  const resDe = x => evs(x).some(e => e.tipo === 'atendeu' && e.via === 'discador') ? 'atendeu' : bloqDe(x) ? 'bloq' : 'nao';
+  const resDe = resDisc;
   const RES = { atendeu: 'Atendeu', bloq: 'Linha bloqueada', nao: 'Não atendeu' };
   const ultLig = x => evs(x).filter(e => e.tipo === 'ligacao').sort((p, q) => String(q.t).localeCompare(String(p.t)))[0];
   const base = leadsCh.slice().sort((p, q) => String((ultLig(q) || {}).t || '').localeCompare(String((ultLig(p) || {}).t || '')));
   const chips = [['', 'Todos', () => true], ['atendeu', 'Atendeu', x => resDe(x) === 'atendeu'], ['bloq', 'Linha bloqueada', x => resDe(x) === 'bloq'], ['nao', 'Não atendeu', x => resDe(x) === 'nao'], ['semmsg', 'Sem mensagem', x => !temWhats(x) && ativo(x)]];
   const tab = base.filter((chips.find(c => c[0] === discF) || chips[0])[2]);
-  const subD = x => { const r = resDe(x), q = r === 'atendeu' ? qualDe(x) : ''; return 'Discador: ' + RES[r] + (q ? ' · ' + esc(q) : '') };
+  const subD = x => { const r = resDe(x), q = r === 'atendeu' ? qualDe(x) : '', l = ultDisc(x), det = r === 'nao' && l && l.resultado && l.resultado !== 'Não atendeu' ? ' (' + esc(l.resultado.toLowerCase()) + ')' : ''; return 'Discador: ' + RES[r] + det + (l ? ' · ' + fmtT(l.t) : '') + (q ? ' · ' + esc(q) : '') };
   const semFicha = lista.filter(o => !L[o.id] && !Object.values(L).some(y => y.wa === o.id));
   $('v-discador').innerHTML = head('Discador 3C Plus', ver() ? 'Leads de ' + esc(ver()) : 'Toda a equipe', '') +
     `<div class="ptab">${[[1, 'Hoje'], [2, 'Ontem e hoje'], [7, '7 dias'], [30, '30 dias']].map(([n, l]) => `<button data-discper="${n}" class="${n === P ? 'on' : ''}">${l}</button>`).join('')}<span style="width:12px"></span>${[['discador', 'Só discador'], ['manual', 'Só manuais'], ['todas', 'Todas']].map(([k, l]) => `<button data-disctipo="${k}" class="${k === discTipo ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -671,7 +683,7 @@ function drawer() {
     <div style="margin-top:8px">${evs(x).slice().reverse().map(e => `<div class="ev"><time>${fmtT(e.t)}</time><div>${esc(lbl(e))}${e.por ? ` <span class="note">· ${esc(e.por)}</span>` : ''}</div></div>`).join('') || '<p class="note">Sem registros ainda.</p>'}</div></div>
   </div>`;
 }
-function lbl(e) { return { ligacao: e.bloq ? 'Discador: linha bloqueada (não tocou)' : e.repetida ? 'Ligação repetida (não conta)' : 'Ligação' + (e.via === 'discador' ? ' pelo discador' : ''), atendeu: 'Atendeu a ligação', whats: 'WhatsApp enviado', criado: 'Lead cadastrado' + (e.v ? ' · ' + e.v : ''), contato: 'Situação do contato: ' + (e.v || '') }[e.tipo] || (e.tipo === 'etapa' ? 'Etapa: ' + e.v : e.tipo === 'arquivo' ? 'Arquivado: ' + e.v : e.tipo === 'bolsao' ? `Pego do bolsão: ${e.de || 'sem dono'} → ${e.para}` : e.tipo === 'consultor' ? 'Consultor: ' + e.v : e.tipo === 'nota' ? e.v : (e.v || e.tipo)) }
+function lbl(e) { return { ligacao: e.bloq ? 'Discador: linha bloqueada (não tocou)' : e.repetida ? 'Ligação repetida (não conta)' : 'Ligação' + (e.via === 'discador' ? ' pelo discador' : '') + (e.resultado && e.resultado !== 'Atendeu' ? ': ' + e.resultado.toLowerCase() : ''), atendeu: 'Atendeu a ligação', whats: 'WhatsApp enviado', criado: 'Lead cadastrado' + (e.v ? ' · ' + e.v : ''), contato: 'Situação do contato: ' + (e.v || '') }[e.tipo] || (e.tipo === 'etapa' ? 'Etapa: ' + e.v : e.tipo === 'arquivo' ? 'Arquivado: ' + e.v : e.tipo === 'bolsao' ? `Pego do bolsão: ${e.de || 'sem dono'} → ${e.para}` : e.tipo === 'consultor' ? 'Consultor: ' + e.v : e.tipo === 'nota' ? e.v : (e.v || e.tipo)) }
 const emDias = d => { const t = new Date(); t.setDate(t.getDate() + d); return ymd(t) };
 function openDr(id) { if (view === 'dia' && (window.__fila || []).includes(id) && !(window.__filaSnap || []).includes(id)) window.__filaSnap = [...window.__fila]; if (view !== 'dia') window.__filaSnap = []; openId = id; drawer(); $('dr').scrollTop = 0; $('dr').classList.add('on'); $('ov').classList.add('on') }
 function closeDr() { openId = null; $('dr').classList.remove('on'); $('ov').classList.remove('on') }
