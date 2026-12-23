@@ -19,7 +19,7 @@ const MODELOS0 = [
   { id: 'm6', ordem: 4, quando: 'terceiro', titulo: '3º contato · responda com um número', texto: '{nome}, pra eu saber como posso te ajudar, me responde só com um número\n1 - Quero conquistar agora\n2 - Quero mais pra frente\n3 - Não tenho interesse' },
 ];
 let cfg = JSON.parse(JSON.stringify(CFG0)), L = {}, M = {}, db = null, user = null, uid = '', me = '', view = 'dia', openId = null, loaded = false;
-let DISC = {}, RELS = [], discPer = 7, discTipo = 'discador';
+let DISC = {}, RELS = [], discPer = 7, discTipo = 'discador', discF = '', discAberto = null;
 let leadTab = 'ativos', simState = null, relDia = '', relPer = 30, iniPer = 30, relTab = 'geral', impRows = [];
 
 // ===== Utilidades =====
@@ -34,7 +34,7 @@ const chegouDay = x => (x.chegou || '').slice(0, 10);
 const brl = v => v ? 'R$ ' + Number(v).toLocaleString('pt-BR') : '—';
 const brl2 = v => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const kv = v => v ? (v >= 1e6 ? (v / 1e6).toLocaleString('pt-BR') + ' mi' : Math.round(v / 1000) + ' mil') : '—';
-const first = x => { const p = (x.nome || '').trim().split(/\s+/)[0] || ''; return p ? p[0].toUpperCase() + p.slice(1).toLowerCase() : '' };
+const first = x => { const nm = (x.nome || '').trim(); if (/^(sem nome|cliente)\b/i.test(nm)) return ''; const p = nm.split(/\s+/)[0] || ''; return p ? p[0].toUpperCase() + p.slice(1).toLowerCase() : '' };
 const sauda = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia!' : h < 18 ? 'Boa tarde!' : 'Boa noite!' };
 const evs = x => Array.isArray(x.eventos) ? x.eventos : [];
 const nLig = x => evs(x).filter(e => e.tipo === 'ligacao').length;
@@ -435,25 +435,33 @@ function discador() {
   const og = {}; leadsCh.forEach(x => { const g = grupoDe(x); og[g] = og[g] || { ch: 0, at: 0, cv: 0 }; og[g].ch++; if (atend.has(x.id)) og[g].at++; if (conv(x)) og[g].cv++ });
   const barra = (n, t) => `<span class="taxa">${pct(n, t)}%<i style="width:${Math.max(2, pct(n, t))}px"></i></span>`;
   const linhasDia = Object.entries(dias).sort((p, q) => q[0].localeCompare(p[0])).map(([k, v]) => `<tr><td>${brDate(k).slice(0, 5)}</td><td class="num">${v.ch.size}</td><td class="num">${v.lig}</td><td class="num">${v.at.size}</td><td class="num">${barra(v.at.size, v.ch.size)}</td></tr>`).join('');
-  // quem atendeu o discador
-  const atDisc = a.map(x => ({ x, e: evs(x).filter(e => e.tipo === 'atendeu' && e.via === 'discador').sort((p, q) => String(q.t).localeCompare(String(p.t)))[0] })).filter(o => o.e).sort((p, q) => String(q.e.t).localeCompare(String(p.e.t)));
-  const qualDe = (x, t) => (evs(x).find(e => e.tipo === 'nota' && e.t === t && /^Discador: /.test(e.v || '')) || {}).v;
-  // bloqueados
+  // Tabela dos leads chamados (mesmo formato do Tráfego pago). Clique na linha mostra a mensagem recomendada.
   const B = DISC.bloqueados || {}, lista = Array.isArray(B.lista) ? B.lista : [], tx = B.textos || {};
-  const msgDe = (o, x) => { const t = tx[o.grupo]; if (!t) return ''; return t.replace(/\{cumprimento\}/g, sauda().replace('!', '')).replace(/\{nome\}/g, o.chamar || first(x || {}) || '').replace(/,\s*!/g, '!').replace(/\{consultor\}/g, fullOf(me || (x && x.responsavel))) };
-  const grupos = [['imovel', 'Imóvel'], ['carro', 'Carro'], ['outros', 'Outros interesses']];
-  const bq = grupos.map(([g, lab]) => { const it = lista.filter(o => o.grupo === g); if (!it.length) return ''; const exemplo = tx[g] ? msgDe({ grupo: g, chamar: '[nome]' }, null) : '';
-    return `<div class="dsh" style="margin-top:14px"><h3>${lab} <span class="note">· ${it.length}</span></h3>${tx[g] ? '' : '<p class="note">Sem mensagem pronta: o texto fala de imóvel ou carro.</p>'}</div>${exemplo ? `<div class="msgprev">${esc(exemplo)}</div>` : ''}` +
-      it.map(o => { const x = L[o.id] || Object.values(L).find(y => y.wa === o.id); const ok = x && evs(x).some(e => e.tipo === 'whats' && e.v === 'bloq'); const m = msgDe(o, x), wa = (x && x.wa) || o.id;
-        return `<div class="bq ${ok ? 'ok' : ''}"><div><b ${x ? `class="nm" data-id="${esc(x.id)}" style="cursor:pointer"` : ''}>${esc((x && x.nome) || o.chamar || 'Sem nome')}</b>${ok ? ' <span class="tag">Mensagem enviada</span>' : ''}<div class="note">${esc((x && x.telefone) || o.id)}${o.chamar ? ' · chamar de ' + esc(o.chamar) : ''}${x ? ' · ' + esc(x.etapa) : ''}</div></div><div class="row">${m ? `<a class="wa" href="https://wa.me/${esc(wa)}?text=${encodeURIComponent(m)}" target="_blank" rel="noopener"${x ? ` data-wasend="${esc(x.id)}" data-k="bloq"` : ''}>${ok ? 'Abrir de novo' : 'Abrir WhatsApp'}</a>` : ''}${x ? `<button data-id="${esc(x.id)}">Ficha</button>` : ''}</div></div>` }).join('') }).join('');
-  const enviados = lista.filter(o => { const x = L[o.id]; return x && evs(x).some(e => e.tipo === 'whats' && e.v === 'bloq') }).length;
+  const bloqDe = x => lista.find(o => o.id === x.id || o.id === x.wa);
+  const msgBloq = (o, x) => { const t = tx[o.grupo]; if (!t) return ''; return t.replace(/\{cumprimento\}/g, sauda().replace('!', '')).replace(/\{nome\}/g, o.chamar || first(x || {}) || '').replace(/,\s*!/g, '!').replace(/\{consultor\}/g, fullOf(me || (x && x.responsavel))) };
+  const qualDe = x => { const n = evs(x).filter(e => e.tipo === 'nota' && /^Discador: /.test(e.v || '')).sort((p, q) => String(q.t).localeCompare(String(p.t)))[0]; return n ? n.v.replace('Discador: ', '') : '' };
+  const resDe = x => evs(x).some(e => e.tipo === 'atendeu' && e.via === 'discador') ? 'atendeu' : bloqDe(x) ? 'bloq' : 'nao';
+  const RES = { atendeu: 'Atendeu', bloq: 'Linha bloqueada', nao: 'Não atendeu' };
+  const ultWa = x => evs(x).filter(e => e.tipo === 'whats').sort((p, q) => String(q.t).localeCompare(String(p.t)))[0];
+  const ultLig = x => evs(x).filter(e => e.tipo === 'ligacao').sort((p, q) => String(q.t).localeCompare(String(p.t)))[0];
+  const recDe = x => { const o = bloqDe(x), mb = o && !evs(x).some(e => e.tipo === 'whats' && e.v === 'bloq') ? msgBloq(o, x) : ''; if (mb) return { k: 'bloq', titulo: 'Linha bloqueada · primeira mensagem', texto: mb }; const m = sugMsg(x); return m ? { k: m.id, titulo: m.titulo, texto: m.texto } : null };
+  const base = leadsCh.slice().sort((p, q) => String((ultLig(q) || {}).t || '').localeCompare(String((ultLig(p) || {}).t || '')));
+  const chips = [['', 'Todos', () => true], ['atendeu', 'Atendeu', x => resDe(x) === 'atendeu'], ['bloq', 'Linha bloqueada', x => resDe(x) === 'bloq'], ['nao', 'Não atendeu', x => resDe(x) === 'nao'], ['semmsg', 'Sem mensagem', x => !temWhats(x) && ativo(x)]];
+  const cf = (chips.find(c => c[0] === discF) || chips[0])[2], tab = base.filter(cf);
+  const linha = x => { const r = resDe(x), w = ultWa(x), aberto = discAberto === x.id, rec = aberto ? recDe(x) : null, q = r === 'atendeu' ? qualDe(x) : '';
+    return `<tr class="rw ${aberto ? 'on' : ''}" data-discrow="${esc(x.id)}"><td><button class="star ${x.favorito ? 'on' : ''}" data-fav="${esc(x.id)}" aria-label="Favorito">★</button></td><td><b>${esc(x.nome || 'Sem nome')}</b></td><td><span class="tag ${r === 'atendeu' ? 'c' : ''}">${RES[r]}</span>${q ? `<div class="note">${esc(q)}</div>` : ''}</td><td><span class="tag ${contatoDe(x) === 'formulario' ? 'c' : ''}">${contatoLbl(contatoDe(x))}</span></td><td>${esc(x.telefone || '')}</td><td>${esc(x.etapa)}${x.etapa === 'Arquivado' && x.motivo ? `<div class="note">${esc(x.motivo)}</div>` : ''}</td><td class="num">${nLig(x)}/${cfg.meta || 6}</td><td>${w ? `Sim<div class="note">${quando(w.t)}</div>` : x.wa_enviado ? 'Sim' : '<b style="color:var(--cor)">Não</b>'}</td></tr>` +
+      (aberto ? `<tr class="recrow"><td></td><td colspan="7">${rec ? `<div class="msg" style="border-color:var(--hl)"><b>${esc(rec.titulo)}</b> <span class="tag">Recomendada agora</span><pre>${esc(rec.texto)}</pre><div class="row">${x.wa ? `<a class="wa" href="https://wa.me/${esc(x.wa)}?text=${encodeURIComponent(rec.texto)}" target="_blank" rel="noopener" data-wasend="${esc(x.id)}" data-k="${esc(rec.k)}">Abrir no WhatsApp</a>` : ''}<button data-copytxt="${esc(x.id)}">Copiar</button><button data-id="${esc(x.id)}">Abrir ficha</button></div></div>` : '<p class="note">Sem mensagem recomendada.</p>'}</td></tr>` : '') };
+  const semFicha = lista.filter(o => !L[o.id] && !Object.values(L).some(y => y.wa === o.id));
+  window.__recDe = recDe; window.__recId = id => L[id] ? recDe(L[id]) : null;
   $('v-discador').innerHTML = head('Discador 3C Plus', ver() ? 'Leads de ' + esc(ver()) : 'Toda a equipe', '') +
     `<div class="ptab">${[[1, 'Hoje'], [2, 'Ontem e hoje'], [7, '7 dias'], [30, '30 dias']].map(([n, l]) => `<button data-discper="${n}" class="${n === P ? 'on' : ''}">${l}</button>`).join('')}<span style="width:12px"></span>${[['discador', 'Só discador'], ['manual', 'Só manuais'], ['todas', 'Todas']].map(([k, l]) => `<button data-disctipo="${k}" class="${k === discTipo ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="kpis"><div class="kpi"><span>Leads chamados</span><b>${chamados.size}</b></div><div class="kpi"><span>Ligações</span><b>${nLigs}</b></div><div class="kpi"><span>Atenderam</span><b>${atend.size}</b></div><div class="kpi ${atend.size ? '' : 'hot'}"><span>Taxa de atendimento</span><b>${pct(atend.size, chamados.size)}%</b></div></div>
     <div class="cards"><div class="box"><h3>Por dia</h3><div class="tbl scroll"><table class="dtab"><thead><tr><th>Dia</th><th class="num">Chamados</th><th class="num">Ligações</th><th class="num">Atenderam</th><th class="num">Taxa</th></tr></thead><tbody>${linhasDia || '<tr><td colspan="5">Nenhuma ligação no período.</td></tr>'}</tbody></table></div></div>
      <div class="box"><h3>O que aconteceu com quem foi chamado</h3>${hbars(res)}<h3 style="margin-top:18px">Por origem</h3><div class="tbl scroll"><table class="dtab"><thead><tr><th>Origem</th><th class="num">Chamados</th><th class="num">Atenderam</th><th class="num">Taxa</th><th class="num">Conversa</th></tr></thead><tbody>${Object.entries(og).sort((p, q) => q[1].ch - p[1].ch).map(([g, v]) => `<tr><td>${esc(g)}</td><td class="num">${v.ch}</td><td class="num">${v.at}</td><td class="num">${barra(v.at, v.ch)}</td><td class="num">${v.cv}</td></tr>`).join('') || '<tr><td colspan="5">Sem dados.</td></tr>'}</tbody></table></div></div></div>
-    <div class="box" style="margin-top:16px"><h3>Quem atendeu o discador <span class="note">· ${atDisc.length}</span></h3>${atDisc.map(({ x, e }) => `<div class="bq"><div><b class="nm" data-id="${esc(x.id)}" style="cursor:pointer">${esc(x.nome || 'Sem nome')}</b><div class="note">${esc(x.telefone || '')} · ${quando(e.t)} · ${esc(x.etapa)}${qualDe(x, e.t) ? ' · ' + esc(qualDe(x, e.t).replace('Discador: ', '')) : ''}</div></div><div class="row"><button data-id="${esc(x.id)}">Ficha</button></div></div>`).join('') || '<p class="note">Ninguém atendeu pelo discador ainda.</p>'}</div>
-    <div class="box" style="margin-top:16px"><h3>Linha bloqueada: mandar WhatsApp <span class="note">· ${lista.length}${lista.length ? ' · ' + enviados + ' enviadas' : ''}</span></h3><p class="note">${B.origem ? esc(B.origem) + '. ' : ''}O botão abre o seu WhatsApp com a mensagem pronta; você confere e envia. Mande uma a cada 2 minutos e pare se alguém reclamar ou o WhatsApp avisar.</p>${bq || '<p class="note">Nenhuma lista de bloqueados guardada.</p>'}</div>`;
+    <div class="box" style="margin-top:16px"><h3>Leads chamados <span class="note">· ${base.length}</span></h3><p class="note" style="margin:0 0 8px">Clique na linha para ver a mensagem recomendada. O botão abre o seu WhatsApp com o texto pronto; você confere e envia.${lista.length ? ' Para a linha bloqueada, mande uma a cada 2 minutos e pare se alguém reclamar ou o WhatsApp avisar.' : ''}</p>
+    <div class="chipf">${chips.map(([k2, l, fn]) => `<button data-discf="${k2}" class="${discF === k2 ? 'on' : ''}">${l} · ${base.filter(fn).length}</button>`).join('')}</div>
+    <div class="tbl scroll"><table class="stack"><thead><tr><th></th><th>Nome</th><th>Discador</th><th>Contato</th><th>Telefone</th><th>Etapa</th><th class="num">Ligações</th><th>Mensagem</th></tr></thead><tbody>${tab.map(linha).join('') || '<tr><td colspan="8">Nenhum lead nesta situação.</td></tr>'}</tbody></table></div>
+    ${semFicha.length && (!discF || discF === 'bloq') ? `<p class="note" style="margin-top:8px">Sem ficha no CRM: ${semFicha.map(o => esc(o.chamar || o.id) + ' (' + esc(o.id) + ')').join(', ')}.</p>` : ''}</div>`;
 }
 
 function bolsao() {
@@ -612,6 +620,9 @@ function admin() {
 }
 
 // ===== Ficha do lead =====
+const wantDe = x => { const n = nLig(x), sentK = evs(x).filter(e => e.tipo === 'whats').map(e => e.v); return x.origem === ownO() && !sentK.length && !x.wa_enviado && contatoDe(x) !== 'conversando' ? ['trafego', 'sem_contato'] : n === 0 ? (x.origem === 'Assina Aí' && !evs(x).some(e => e.tipo === 'atendeu') && !sentK.length ? ['reativacao', 'sem_contato'] : ['sem_contato']) : !evs(x).some(e => e.tipo === 'atendeu') ? (sentK.includes('m3') ? ['terceiro', 'segundo'] : ['segundo', 'terceiro', 'sem_contato']) : ['atendeu'] };
+// A mensagem que a ficha marca como "Sugerida agora" (a primeira da lista).
+const sugMsg = x => { const want = wantDe(x), ms = modelos(); const i = ms.map((mm, j) => want.includes(mm.quando) ? j : -1).filter(j => j >= 0).sort((a, b) => want.indexOf(ms[a].quando) - want.indexOf(ms[b].quando) || a - b)[0]; const mm = ms[i ?? 0]; return mm ? { id: mm.id, titulo: mm.titulo, texto: textoMsg(mm, x) } : null };
 let arqAberto = null;
 function etapaBar(x) {
   const cur = ETAPAS.indexOf(x.etapa), arq = x.etapa === 'Arquivado';
@@ -622,7 +633,7 @@ function drawer() {
   const n = nLig(x), m = cfg.meta || 6;
   const f = (k, lab, ph = '') => `<label>${lab}<input data-f="${k}" value="${esc(x[k] ?? '')}" placeholder="${esc(ph)}"></label>`;
   const s = (k, lab, opts) => `<label>${lab}<select data-f="${k}">${opts.map(o => `<option ${o === (x[k] || '') ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
-  const sentK = evs(x).filter(e => e.tipo === 'whats').map(e => e.v); const want = x.origem === ownO() && !sentK.length && !x.wa_enviado && contatoDe(x) !== 'conversando' ? ['trafego', 'sem_contato'] : n === 0 ? (x.origem === 'Assina Aí' && !evs(x).some(e => e.tipo === 'atendeu') && !sentK.length ? ['reativacao', 'sem_contato'] : ['sem_contato']) : !evs(x).some(e => e.tipo === 'atendeu') ? (sentK.includes('m3') ? ['terceiro', 'segundo'] : ['segundo', 'terceiro', 'sem_contato']) : ['atendeu'];
+  const want = wantDe(x);
   // Mensagens sempre na ordem (1, 2, 3...). As sugeridas para este momento ficam marcadas e abertas.
   const ms = modelos();
   const sugIdx = ms.map((mm, i) => want.includes(mm.quando) ? i : -1).filter(i => i >= 0);
@@ -709,6 +720,10 @@ document.addEventListener('click', async e => {
   const t = e.target, x = L[openId];
   if (t.closest('[data-discper]')) { discPer = Number(t.closest('[data-discper]').dataset.discper); discador(); return }
   if (t.closest('[data-disctipo]')) { discTipo = t.closest('[data-disctipo]').dataset.disctipo; discador(); return }
+  if (t.closest('[data-discf]')) { discF = t.closest('[data-discf]').dataset.discf; discAberto = null; discador(); return }
+  if (t.closest('[data-copytxt]')) { const r = window.__recDe && L[t.closest('[data-copytxt]').dataset.copytxt] ? window.__recDe(L[t.closest('[data-copytxt]').dataset.copytxt]) : null; if (r && navigator.clipboard) navigator.clipboard.writeText(r.texto); const b = t.closest('button'); b.textContent = 'Copiado'; return }
+  if (t.closest('.recrow button[data-id]')) { openDr(t.closest('[data-id]').dataset.id); return }
+  if (t.closest('[data-discrow]') && !t.closest('a,button')) { const id = t.closest('[data-discrow]').dataset.discrow; discAberto = discAberto === id ? null : id; discador(); return }
   if (t.closest('[data-comecar]')) { const f = window.__fila || []; if (f.length) { window.__filaSnap = [...f]; openDr(f[0]) } return }
   if (t.closest('[data-arqcard]')) { const id = t.closest('[data-arqcard]').dataset.arqcard; arqAberto = id; openDr(id); return }
   if (t.closest('[data-lpag]')) { leadPag += 100; leads(); return }
