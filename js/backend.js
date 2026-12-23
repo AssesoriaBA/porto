@@ -118,20 +118,29 @@
   const carregado = {};      // carregado[colecao] = Promise
   const avisa = {};
 
+  // Gravações em andamento: a tela mostra a alteração na hora, mesmo que chegue uma leitura antiga do banco.
+  const pendente = {};       // pendente[colecao] = Map(id -> alteração ainda não confirmada)
+  const escritoEm = {};      // escritoEm[colecao] = Map(id -> hora da última gravação desta tela)
+  const contaPend = {}, filaGrav = {};
+  const comPendente = (col, id, data) => { const p = pendente[col] && pendente[col].get(id); return p && data !== undefined ? { ...data, ...p } : data };
   const snapDoc = (id, data) => ({ id, exists: data !== undefined, data: () => data, metadata: { fromCache: false } });
   function emite(col) {
     clearTimeout(avisa[col]);
     avisa[col] = setTimeout(() => (ouvintes[col] || new Set()).forEach(fn => fn()), 60);
   }
   async function carrega(col) {
-    const m = new Map(); const passo = 1000;
+    const m = new Map(); const passo = 1000; const inicio = Date.now();
     for (let de = 0; ; de += passo) {
       const { data, error } = await sb.from('docs').select('id,data').eq('collection', col).order('id').range(de, de + passo - 1);
       if (error) throw error;
       data.forEach(r => m.set(r.id, r.data));
       if (data.length < passo) break;
     }
+    // Uma ficha gravada por esta tela depois que a leitura começou fica com a versão mais nova.
+    const novas = [...(escritoEm[col] || new Map())].filter(([, t]) => t >= inicio).map(([id]) => id);
+    if (cache[col]) novas.forEach(id => { if (cache[col].has(id)) m.set(id, cache[col].get(id)) });
     cache[col] = m; emite(col);
+    novas.forEach(id => recarregaUm(col, id));
   }
   const garante = col => carregado[col] || (carregado[col] = carrega(col).catch(e => { delete carregado[col]; throw e }));
   async function recarregaUm(col, id) {
@@ -161,25 +170,80 @@
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && sessao) resync() });
 
+  // Antes de gravar: garante login válido (renova se venceu). Sem login, volta para a tela de entrar.
+  async function sessaoValida() {
+    const { data } = await sb.auth.getSession();
+    if (!data.session) { tela('entrar', 'Sua sessão terminou. Entre de novo; a última alteração não foi salva.', true); throw new Error('sem sessão') }
+    sessao = data.session;
+  }
+  // Erro ao gravar: aviso bem visível, que não some sozinho.
+  function avisoErro(error) {
+    const msg = 'NÃO SALVOU: ' + ((error && error.message) || error) + '. Confira a internet e faça de novo.';
+    try { alert(msg) } catch (_) { }
+  }
+
   const parte = path => { const i = path.indexOf('/'); return [path.slice(0, i), path.slice(i + 1)] };
   const db = {
     doc(path) {
       const [col, id] = parte(path);
       return {
         async set(obj) {
+          await sessaoValida();
           const { error } = await sb.from('docs').upsert({ collection: col, id, data: obj });
-          if (error) throw error; await recarregaUm(col, id);
+          if (error) { avisoErro(error); throw error } await recarregaUm(col, id);
         },
-        async update(patch) {
-          const { error } = await sb.rpc('doc_merge', { p_collection: col, p_id: id, p_patch: patch });
-          if (error) throw error; await recarregaUm(col, id);
+        update(patch) {
+          // Condições: "__se" diz o valor que a tela via. Uma mudança automática (ex.: Ligar passa
+          // de Novo para Tentando contato) só vale se o banco ainda estiver com esse valor.
+          const { __se, ...visivel } = patch || {};
+          const chave = e => (e && e.t) + '|' + (e && e.tipo) + '|' + JSON.stringify(e && e.v);
+          const base = ((comPendente(col, id, cache[col] && cache[col].get(id))) || {}).eventos || [];
+          const k = col + '/' + id;
+          (pendente[col] = pendente[col] || new Map()).set(id, { ...(pendente[col].get(id) || {}), ...visivel });
+          contaPend[k] = (contaPend[k] || 0) + 1; emite(col);
+          const fim = () => { if (--contaPend[k] <= 0) { delete contaPend[k]; pendente[col].delete(id) } };
+          const tarefa = async () => {
+            await sessaoValida();
+            let envio = { ...visivel };
+            const precisaBanco = Array.isArray(visivel.eventos) || (__se && Object.keys(__se).length);
+            let atual = null;
+            if (precisaBanco) {
+              const r = await sb.from('docs').select('data').eq('collection', col).eq('id', id).maybeSingle();
+              if (r.error) throw r.error;
+              atual = (r.data && r.data.data) || {};
+            }
+            const ignorar = new Set();
+            if (__se) for (const [campo, era] of Object.entries(__se)) {
+              if ((atual[campo] ?? null) !== (era ?? null)) { delete envio[campo]; ignorar.add(campo) }
+            }
+            // Histórico (eventos): junta com o que está no banco agora, para uma tela desatualizada
+            // nunca apagar ligações gravadas por outra tela ou outro computador.
+            if (Array.isArray(visivel.eventos)) {
+              const bKeys = new Set(base.map(chave)), pKeys = new Set(visivel.eventos.map(chave));
+              const novos = visivel.eventos.filter(e => !bKeys.has(chave(e)) && !(e && ignorar.has(e.tipo)));
+              const tirados = new Set(base.filter(e => !pKeys.has(chave(e))).map(chave));
+              const noBanco = (atual.eventos || []).filter(e => !tirados.has(chave(e)));
+              const ja = new Set(noBanco.map(chave));
+              envio.eventos = noBanco.concat(novos.filter(e => !ja.has(chave(e)))).sort((a, b) => String(a.t).localeCompare(String(b.t)));
+            }
+            (escritoEm[col] = escritoEm[col] || new Map()).set(id, Date.now());
+            const { error } = await sb.rpc('doc_merge', { p_collection: col, p_id: id, p_patch: envio });
+            if (error) throw error;
+            (escritoEm[col]).set(id, Date.now());
+          };
+          // Uma gravação por ficha de cada vez, na ordem dos cliques.
+          const vez = (filaGrav[k] || Promise.resolve()).then(tarefa);
+          filaGrav[k] = vez.catch(() => { });
+          return vez.then(async () => { await recarregaUm(col, id); fim(); emite(col) },
+            async error => { await recarregaUm(col, id); fim(); emite(col); if (error && error.message !== 'sem sessão') avisoErro(error); throw error });
         },
         async delete() {
+          await sessaoValida();
           const { error } = await sb.from('docs').delete().eq('collection', col).eq('id', id);
-          if (error) throw error; await recarregaUm(col, id);
+          if (error) { avisoErro(error); throw error } await recarregaUm(col, id);
         },
         onSnapshot(cb, onErr) {
-          const fn = () => cb(snapDoc(id, cache[col] && cache[col].get(id)));
+          const fn = () => cb(snapDoc(id, comPendente(col, id, cache[col] && cache[col].get(id))));
           (ouvintes[col] = ouvintes[col] || new Set()).add(fn);
           aoVivo(); garante(col).catch(e => onErr && onErr(e));
           return () => ouvintes[col].delete(fn);
@@ -189,7 +253,7 @@
     collection(col) {
       return {
         onSnapshot(cb, onErr) {
-          const fn = () => cb({ docs: [...(cache[col] || new Map())].map(([id, d]) => snapDoc(id, d)), metadata: { fromCache: false } });
+          const fn = () => cb({ docs: [...(cache[col] || new Map())].map(([id, d]) => snapDoc(id, comPendente(col, id, d))), metadata: { fromCache: false } });
           (ouvintes[col] = ouvintes[col] || new Set()).add(fn);
           aoVivo(); garante(col).catch(e => onErr && onErr(e));
           return () => ouvintes[col].delete(fn);

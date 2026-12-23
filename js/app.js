@@ -67,7 +67,7 @@ const modelos = () => Object.values(M).sort((a, b) => (a.ordem || 99) - (b.ordem
 
 async function save(id, patch) {
   if (!db) { banner('Sem conexão com o banco: a alteração não foi salva.'); return }
-  L[id] = { ...L[id], ...patch }; render();
+  const { __se, ...vis } = patch; L[id] = { ...L[id], ...vis }; render();
   try { await db.doc('leads/' + id).update(patch) } catch (e) { banner('Não salvou: ' + (e.message || e)) }
 }
 async function saveCfg() { try { await db.doc('config/geral').set(cfg) } catch (e) { banner('Não salvou a configuração: ' + (e.message || e)) } }
@@ -142,8 +142,8 @@ function relGeral() {
 const ownO = () => cfg.origemPropria || 'Nosso anúncio';
 const gastos = () => Array.isArray(cfg.anuncioGastos) ? cfg.anuncioGastos : [];
 // Situação do contato no tráfego pago. Sem marcação, vale o que o histórico mostra.
-const CONTATOS = [['me_chamou', 'Me chamou'], ['conversando', 'Conversando'], ['sem_resposta', 'Chamei, sem resposta'], ['formulario', 'Só no formulário']];
-const contatoDe = x => x.contato || (evs(x).some(e => e.tipo === 'atendeu') ? 'conversando' : evs(x).some(e => e.tipo === 'ligacao' || e.tipo === 'whats') ? 'sem_resposta' : 'formulario');
+const CONTATOS = [['conversando', 'Conversando'], ['sem_resposta', 'Chamei, sem resposta'], ['formulario', 'Só no formulário']];
+const contatoDe = x => (x.contato === 'me_chamou' ? 'conversando' : x.contato) || (evs(x).some(e => e.tipo === 'atendeu') ? 'conversando' : evs(x).some(e => e.tipo === 'ligacao' || e.tipo === 'whats') ? 'sem_resposta' : 'formulario');
 const contatoLbl = k => (CONTATOS.find(c => c[0] === k) || ['', ''])[1];
 let nosF = '', nosA = '';
 const comSituacao = x => x.origem === ownO() || x.origem === 'Assina Aí';
@@ -300,19 +300,28 @@ function filtroDia() {
    <div><b>Situação</b><div class="chipf" style="margin-top:6px">${ETF.map(e => chip('et', e)).join('')}</div></div>
    <div class="row"><button class="p" data-dfopen>Ver resultado</button><button data-dfclear>Limpar filtros</button></div></div>` : ''}`;
 }
+let diaMais = new Set();
+const temWhats = x => !!x.wa_enviado || evs(x).some(e => e.tipo === 'whats');
+const conversando = x => contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu');
+const semContato = x => nLig(x) === 0 && !temWhats(x) && !conversando(x) && contatoDe(x) === 'formulario';
+const FRENTE = ['Novo', 'Tentando contato'];
 function diaADia() {
   const a = vis().filter(ativo).filter(passaDiaF), d = hoje(), m = cfg.meta || 6;
+  const ret = x => x.retorno && x.retorno <= d, futuro = x => x.retorno && x.retorno > d;
+  const livre = x => !ret(x) && !futuro(x);
   const g = [
-    ['Retornos de hoje e atrasados', a.filter(x => x.retorno && x.retorno <= d).sort((p, q) => p.retorno.localeCompare(q.retorno))],
-    ['Ainda sem contato', a.filter(x => nLig(x) === 0 && !evs(x).some(e => e.tipo === 'atendeu') && !(x.retorno && x.retorno <= d)).sort(byVal)],
-    ['Ligar de novo hoje', a.filter(x => x.etapa === 'Tentando contato' && nLig(x) > 0 && nLig(x) < m && !ligHoje(x) && !(x.retorno && x.retorno <= d)).sort((p, q) => nLig(p) - nLig(q) || byVal(p, q))],
-    ['Em atendimento sem novidade há 2 dias', a.filter(x => ['Em atendimento', 'Proposta enviada', 'Negociação'].includes(x.etapa) && minsAgo(lastEv(x)) > 2880 && !(x.retorno && x.retorno <= d))],
-    ['Já liguei hoje', a.filter(x => ligHoje(x) && x.etapa === 'Tentando contato')]
+    ['Retornos de hoje e atrasados', a.filter(ret).sort((p, q) => p.retorno.localeCompare(q.retorno))],
+    ['Ainda sem contato', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && semContato(x)).sort(byVal)],
+    ['Ligar de novo hoje', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && !semContato(x) && !conversando(x) && nLig(x) < m && !ligHoje(x)).sort((p, q) => nLig(p) - nLig(q) || byVal(p, q))],
+    [`Chegaram a ${m} ligações: arquivar ou marcar retorno`, a.filter(x => livre(x) && FRENTE.includes(x.etapa) && !conversando(x) && nLig(x) >= m && !ligHoje(x)).sort(byVal)],
+    ['Conversando ou em atendimento, sem novidade há 2 dias', a.filter(x => livre(x) && (!FRENTE.includes(x.etapa) || conversando(x)) && minsAgo(lastEv(x)) > 2880).sort(byVal)],
+    ['Já liguei hoje', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && !conversando(x) && ligHoje(x))]
   ];
+  const LIM = 20;
   const ligs = vis().reduce((s, x) => s + evs(x).filter(e => e.tipo === 'ligacao' && evDay(e.t) === d).length, 0);
   window.__fila = g.flatMap(([, it]) => it.map(x => x.id));
   $('v-dia').innerHTML = head('Dia a dia', `${ver() ? 'Fila de ' + esc(ver()) : 'Fila da equipe'} · ${ligs} ligações registradas hoje · meta de ${m} ligações por lead`, novoBtn) +
-    filtroDia() + `<div class="tbl scroll"><table class="stack">${thLead()}<tbody>${g.map(([t, it]) => it.length ? `<tr class="grpr"><td colspan="9">${t} · ${it.length}</td></tr>` + it.map(x => rowLead(x)).join('') : '').join('') || (diaF.de || diaF.ate || diaF.orig.length || diaF.et.length ? '<tr><td colspan="9">Nenhum lead com esses filtros.</td></tr>' : '<tr><td colspan="9">Fila vazia por hoje.</td></tr>')}</tbody></table></div>`;
+    filtroDia() + `<div class="tbl scroll"><table class="stack">${thLead()}<tbody>${g.map(([t, it], gi) => it.length ? `<tr class="grpr"><td colspan="9">${t} · ${it.length}</td></tr>` + (diaMais.has(gi) ? it : it.slice(0, LIM)).map(x => rowLead(x)).join('') + (it.length > LIM ? `<tr><td colspan="9"><button class="l" data-diamais="${gi}">${diaMais.has(gi) ? 'Mostrar menos' : 'Ver mais ' + (it.length - LIM)}</button></td></tr>` : '') : '').join('') || (diaF.de || diaF.ate || diaF.orig.length || diaF.et.length ? '<tr><td colspan="9">Nenhum lead com esses filtros.</td></tr>' : '<tr><td colspan="9">Fila vazia por hoje.</td></tr>')}</tbody></table></div>`;
 }
 
 let filaLote = '', filaArq = false, filaC2S = false;
@@ -539,29 +548,39 @@ function admin() {
 }
 
 // ===== Ficha do lead =====
+let arqAberto = null;
+function etapaBar(x) {
+  const cur = ETAPAS.indexOf(x.etapa), arq = x.etapa === 'Arquivado';
+  return `<ol class="steps${arq ? ' arq' : ''}">${ETAPAS.map((e, i) => `<li class="${!arq && i < cur ? 'done' : !arq && i === cur ? 'on' : ''}"><button data-etapa="${esc(e)}" title="${esc(e)}"><i>${!arq && i < cur ? '✓' : i + 1}</i><span>${esc(e)}</span></button></li>`).join('')}</ol>`;
+}
 function drawer() {
   const x = L[openId]; if (!x) { closeDr(); return }
   const n = nLig(x), m = cfg.meta || 6;
   const f = (k, lab, ph = '') => `<label>${lab}<input data-f="${k}" value="${esc(x[k] ?? '')}" placeholder="${esc(ph)}"></label>`;
   const s = (k, lab, opts) => `<label>${lab}<select data-f="${k}">${opts.map(o => `<option ${o === (x[k] || '') ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
   const sentK = evs(x).filter(e => e.tipo === 'whats').map(e => e.v); const want = x.origem === ownO() && !sentK.length && !x.wa_enviado && contatoDe(x) !== 'conversando' ? ['trafego', 'sem_contato'] : n === 0 ? (x.origem === 'Assina Aí' && !evs(x).some(e => e.tipo === 'atendeu') && !sentK.length ? ['reativacao', 'sem_contato'] : ['sem_contato']) : !evs(x).some(e => e.tipo === 'atendeu') ? (sentK.includes('m3') ? ['terceiro', 'segundo'] : ['segundo', 'terceiro', 'sem_contato']) : ['atendeu'];
-  const ms = modelos().sort((p, q) => (want.includes(q.quando) ? 1 : 0) - (want.includes(p.quando) ? 1 : 0) || want.indexOf(p.quando) - want.indexOf(q.quando));
+  // Mensagens sempre na ordem (1, 2, 3...). As sugeridas para este momento ficam marcadas e abertas.
+  const ms = modelos();
+  const sugIdx = ms.map((mm, i) => want.includes(mm.quando) ? i : -1).filter(i => i >= 0);
+  const topo = sugIdx.slice().sort((a, b) => want.indexOf(ms[a].quando) - want.indexOf(ms[b].quando) || a - b)[0] ?? 0;
+  const outrasIdx = ms.map((_, i) => i).filter(i => !sugIdx.includes(i));
   window.__msgs = ms.map(mm => textoMsg(mm, x));
-  const msgBox = (i, sug) => `<div class="msg" style="${sug ? 'border-color:var(--hl)' : ''}"><b>${esc(ms[i].titulo)}</b><pre>${esc(window.__msgs[i])}</pre><div class="row">${x.wa ? `<a class="wa" href="https://wa.me/${esc(x.wa)}?text=${encodeURIComponent(window.__msgs[i])}" target="_blank" rel="noopener" data-wazap="${esc(ms[i].id)}">Abrir no WhatsApp</a>` : ''}<button data-copy="${i}">Copiar</button></div></div>`;
+  const msgBox = (i, sug) => `<div class="msg" style="${sug ? 'border-color:var(--hl)' : ''}"><b>${esc(ms[i].titulo)}</b>${sug ? ' <span class="tag">Sugerida agora</span>' : ''}<pre>${esc(window.__msgs[i])}</pre><div class="row">${x.wa ? `<a class="wa" href="https://wa.me/${esc(x.wa)}?text=${encodeURIComponent(window.__msgs[i])}" target="_blank" rel="noopener" data-wazap="${esc(ms[i].id)}">Abrir no WhatsApp</a>` : ''}<button data-copy="${i}">Copiar</button></div></div>`;
   const fs = window.__filaSnap || [], pos = fs.indexOf(x.id), prx = pos >= 0 ? fs.slice(pos + 1).find(k => L[k] && ativo(L[k])) : null;
   const prox = pos >= 0 ? `<button class="gr" data-prox="${esc(prx || '')}" ${prx ? '' : 'disabled'}>${prx ? `Próximo da fila (${pos + 1} de ${fs.length})` : 'Fim da fila'}</button>` : '';
   $('dr').innerHTML = `<div class="dh"><button class="star ${x.favorito ? 'on' : ''}" data-fav="${esc(x.id)}" aria-label="Favorito">★</button><button class="x" data-closedr>Fechar</button><h2>${esc(x.nome || 'Sem nome')}</h2><div>${esc(x.telefone)} · ${brl(x.valor)} · ${esc(x.origem || '')} · ${esc(x.responsavel || 'sem consultor')}</div></div>
   <div class="db">
    <div class="sec"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Contato · ${n}/${m} ligações</h3>${prox}</div>
-    <div class="qa" style="margin-top:10px">${x.wa ? `<a class="p" href="tel:+${esc(x.wa)}" data-ligar>Ligar</a><a class="wa" href="https://wa.me/${esc(x.wa)}?text=${encodeURIComponent(window.__msgs[0] || '')}" target="_blank" rel="noopener" data-wazap="${esc(ms[0]?.id || '')}">WhatsApp</a>` : ''}<button class="l" data-act="at">Atendeu</button></div>
+    <div class="qa" style="margin-top:10px">${x.wa ? `<a class="p" href="tel:+${esc(x.wa)}" data-ligar>Ligar</a><a class="wa" href="https://wa.me/${esc(x.wa)}?text=${encodeURIComponent(window.__msgs[topo] || '')}" target="_blank" rel="noopener" data-wazap="${esc(ms[topo]?.id || '')}">WhatsApp</a>` : ''}<button class="l" data-act="at">Atendeu</button></div>
     <p class="note" style="margin:8px 0 0">Ligar e WhatsApp já registram o contato.${comSituacao(x) ? ` Quem estava em ${sitLbl('formulario', x.origem)} passa para Chamei, sem resposta.` : ''}</p>
     <div class="row" style="margin-top:8px"><button data-act="lig">Registrar ligação feita por fora</button><button data-act="undo" ${n ? '' : 'disabled'}>Desfazer ligação</button></div>
     <label class="row" style="margin-top:10px"><input type="checkbox" id="cWa" style="width:auto" ${x.wa_enviado ? 'checked' : ''}> Mensagem de WhatsApp enviada</label></div>
-   <div class="sec"><h3>Etapa</h3><div class="chips row">${[...ETAPAS, 'Arquivado'].map(e => `<button data-etapa="${esc(e)}" class="${x.etapa === e ? 'on' : ''}">${esc(e)}</button>`).join('')}</div>
-    ${x.etapa === 'Arquivado' ? `<div class="f2" style="margin-top:10px">${s('motivo', 'Motivo', ['', ...cfg.motivos])}</div>` : `<div style="margin-top:12px"><b style="font-size:14px">Retornar em</b><div class="chips row" style="margin-top:6px">${[[1, 'Amanhã'], [2, '2 dias'], [7, '1 semana']].map(([d, l]) => `<button data-ret="${d}" class="${x.retorno === emDias(d) ? 'on' : ''}">${l}</button>`).join('')}<input type="date" data-f="retorno" value="${esc(x.retorno || '')}" style="width:auto">${x.retorno ? '<button data-ret="0">Sem retorno</button>' : ''}</div></div>`}
+   <div class="sec"><h3>Etapa</h3>${etapaBar(x)}
+    ${x.etapa === 'Arquivado' ? `<div class="arqbox"><div><b>Arquivado</b>${x.motivo ? ' · ' + esc(x.motivo) : ' · sem motivo'}<div class="note">Para trocar o motivo, escolha outro abaixo. Para voltar ao funil, toque numa etapa acima.</div></div></div><div class="chips row" style="margin-top:8px">${cfg.motivos.map(m => `<button data-arqmot="${esc(m)}" class="${x.motivo === m ? 'on' : ''}">${esc(m)}</button>`).join('')}</div>` : `<div style="margin-top:14px"><b style="font-size:14px">Retornar em</b><div class="chips row" style="margin-top:6px">${[[1, 'Amanhã'], [2, '2 dias'], [7, '1 semana']].map(([d, l]) => `<button data-ret="${d}" class="${x.retorno === emDias(d) ? 'on' : ''}">${l}</button>`).join('')}<input type="date" data-f="retorno" value="${esc(x.retorno || '')}" style="width:auto">${x.retorno ? '<button data-ret="0">Sem retorno</button>' : ''}</div></div>
+    ${arqAberto === x.id ? `<div class="arqbox"><div><b>Arquivar por qual motivo?</b><div class="note">Toque no motivo e o lead já sai da fila.</div></div><button data-arqcancel>Cancelar</button></div><div class="chips row" style="margin-top:8px">${cfg.motivos.map(m => `<button data-arqmot="${esc(m)}">${esc(m)}</button>`).join('')}</div>` : `<div class="row" style="margin-top:12px"><button class="btnarq" data-arqopen>Arquivar lead</button></div>`}`}
     <div class="f2" style="margin-top:10px">${s('responsavel', 'Consultor', ['', ...cfg.equipe.map(e => e.n)])}${s('origem', 'Origem', ['', ...cfg.origens])}</div>
     <div class="chips row" style="margin-top:10px">${cfg.etiquetas.map(t => `<button data-eti="${esc(t)}" class="${(x.etiquetas || []).includes(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>${comSituacao(x) ? `<div class="chips row" style="margin-top:10px"><span class="note">Contato:</span>${CONTATOS.map(([k]) => `<button data-contato="${k}" class="${contatoDe(x) === k ? 'on' : ''}">${sitLbl(k, x.origem)}</button>`).join('')}</div>` : ''}</div>
-   <div class="sec"><h3>Mensagem sugerida</h3>${ms.length ? msgBox(0, true) : '<p class="note">Nenhuma mensagem pronta.</p>'}${ms.length > 1 ? `<details style="margin-top:6px"><summary>Ver todas as mensagens (${ms.length - 1})</summary><div style="margin-top:8px">${ms.slice(1).map((mm, j) => msgBox(j + 1, false)).join('')}</div></details>` : ''}</div>
+   <div class="sec"><h3>${sugIdx.length > 1 ? 'Mensagens sugeridas' : 'Mensagem sugerida'}</h3>${!ms.length ? '<p class="note">Nenhuma mensagem pronta.</p>' : (sugIdx.length ? sugIdx : [0]).map(i => msgBox(i, sugIdx.length > 0)).join('')}${outrasIdx.length && sugIdx.length ? `<details style="margin-top:6px"><summary>Ver as outras mensagens (${outrasIdx.length})</summary><div style="margin-top:8px">${outrasIdx.map(i => msgBox(i, false)).join('')}</div></details>` : !sugIdx.length && ms.length > 1 ? `<details style="margin-top:6px"><summary>Ver as outras mensagens (${ms.length - 1})</summary><div style="margin-top:8px">${ms.slice(1).map((mm, j) => msgBox(j + 1, false)).join('')}</div></details>` : ''}</div>
    <div class="sec"><h3>Dados do lead</h3><div class="f2">${f('nome', 'Nome')}${f('telefone', 'Telefone')}${s('interesse', 'Interesse', ['', ...cfg.interesses])}${f('valor', 'Valor do crédito', '200000')}${f('entrada', 'Entrada / parcela')}${f('horario', 'Melhor horário')}${f('conhece', 'Conhece consórcio?')}<label>Chegou em<input type="datetime-local" data-f="chegou" value="${esc((x.chegou || '').slice(0, 16))}"></label></div></div>
    <div class="sec"><h3>Ficha do cliente</h3><p class="note">Nunca coloque CPF aqui.</p><div class="f2">${f('cidade', 'Cidade')}${f('email', 'E-mail')}${f('profissao', 'Profissão')}${f('renda', 'Renda')}${f('parcela_ok', 'Parcela que cabe', 'R$ 200 a 300')}${f('familia', 'Família')}</div>
     <div class="f1" style="margin-top:10px"><label>Objetivo<textarea data-f="objetivo" rows="2">${esc(x.objetivo || '')}</textarea></label><label>Observações<textarea data-f="obs" rows="3">${esc(x.obs || '')}</textarea></label></div>
@@ -624,6 +643,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('click', async e => {
   const t = e.target, x = L[openId];
+  if (t.closest('[data-diamais]')) { const gi = Number(t.closest('[data-diamais]').dataset.diamais); diaMais.has(gi) ? diaMais.delete(gi) : diaMais.add(gi); diaADia(); return }
   if (t.closest('[data-dfopen]')) { diaF.open = !diaF.open; diaADia(); return }
   if (t.closest('[data-dfclear]')) { diaF = { de: '', ate: '', orig: [], et: [], open: diaF.open }; saveDiaF(); diaADia(); return }
   if (t.closest('[data-df]')) { const b = t.closest('[data-df]'), k = b.dataset.df, v = b.dataset.v; diaF[k] = diaF[k].includes(v) ? diaF[k].filter(z => z !== v) : [...diaF[k], v]; saveDiaF(); diaADia(); return }
@@ -647,7 +667,7 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-lote]')) { filaLote = t.closest('[data-lote]').dataset.lote; assina(); return }
   if (t.closest('[data-arqt]')) { filaArq = !filaArq; assina(); return }
   if (t.closest('[data-c2st]')) { filaC2S = !filaC2S; assina(); return }
-  if (t.closest('[data-lig]')) { const id = t.closest('[data-lig]').dataset.lig, y = L[id]; const p = { eventos: addEv(y, 'ligacao') }; if (y.etapa === 'Novo') { p.etapa = 'Tentando contato'; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Tentando contato', ...(me ? { por: me } : {}) }] } save(id, p); return }
+  if (t.closest('[data-lig]')) { const id = t.closest('[data-lig]').dataset.lig, y = L[id]; const p = { eventos: addEv(y, 'ligacao') }; if (y.etapa === 'Novo') { p.etapa = 'Tentando contato'; p.__se = { etapa: 'Novo' }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Tentando contato', ...(me ? { por: me } : {}) }] } save(id, p); return }
   if (t.closest('[data-wasend]')) { const a = t.closest('[data-wasend]'), id = a.dataset.wasend, y = L[id]; setTimeout(() => save(id, { wa_enviado: true, eventos: addEv(y, 'whats', a.dataset.k) }), 300); return }
   if (t.closest('[data-fav]')) { e.stopPropagation(); const id = t.closest('[data-fav]').dataset.fav; save(id, { favorito: !L[id].favorito }); if (openId) drawer(); return }
   if (t.closest('[data-pegar]')) { const id = t.closest('[data-pegar]').dataset.pegar; if (!me) { askMe(); return } const y = L[id]; save(id, { responsavel: me, eventos: addEv(y, 'bolsao', null, { de: y.responsavel || '', para: me }) }); return }
@@ -676,18 +696,24 @@ document.addEventListener('click', async e => {
   }
   if (!x) return;
   const act = t.dataset.act;
-  if (act === 'lig') { const p = { eventos: addEv(x, 'ligacao') }; if (x.etapa === 'Novo') { p.etapa = 'Tentando contato'; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Tentando contato', ...(me ? { por: me } : {}) }] } save(openId, p); drawer() }
+  if (act === 'lig') { const p = { eventos: addEv(x, 'ligacao') }; if (x.etapa === 'Novo') { p.etapa = 'Tentando contato'; p.__se = { etapa: 'Novo' }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Tentando contato', ...(me ? { por: me } : {}) }] } save(openId, p); drawer() }
   if (act === 'undo') { const a = evs(x).slice(); for (let i = a.length - 1; i >= 0; i--) if (a[i].tipo === 'ligacao') { a.splice(i, 1); break } save(openId, { eventos: a }); drawer() }
-  if (act === 'at') { const p = { eventos: addEv(x, 'atendeu') }; if (x.etapa === 'Novo' || x.etapa === 'Tentando contato') { p.etapa = 'Em atendimento'; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Em atendimento', ...(me ? { por: me } : {}) }] } save(openId, p); drawer() }
+  if (act === 'at') { const p = { eventos: addEv(x, 'atendeu') }; if (x.etapa === 'Novo' || x.etapa === 'Tentando contato') { p.etapa = 'Em atendimento'; p.__se = { etapa: x.etapa }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Em atendimento', ...(me ? { por: me } : {}) }] } save(openId, p); drawer() }
   if (act === 'nota') { const v = $('nota').value.trim(); if (v) { save(openId, { eventos: addEv(x, 'nota', v) }); drawer() } }
   if (t.closest('[data-ligar]') || t.closest('[data-wazap]')) {
     const zap = t.closest('[data-wazap]'), p = { eventos: zap ? addEv(x, 'whats', zap.dataset.wazap || null) : addEv(x, 'ligacao') };
     if (zap) p.wa_enviado = true;
-    if (x.etapa === 'Novo') { p.etapa = 'Tentando contato'; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Tentando contato', ...(me ? { por: me } : {}) }] }
-    if (comSituacao(x) && contatoDe(x) === 'formulario') { p.contato = 'sem_resposta'; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'contato', v: contatoLbl('sem_resposta'), ...(me ? { por: me } : {}) }] }
+    if (x.etapa === 'Novo') { p.etapa = 'Tentando contato'; p.__se = { etapa: 'Novo' }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Tentando contato', ...(me ? { por: me } : {}) }] }
+    if (comSituacao(x) && contatoDe(x) === 'formulario') { p.contato = 'sem_resposta'; p.__se = { ...(p.__se || {}), contato: x.contato || null }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'contato', v: contatoLbl('sem_resposta'), ...(me ? { por: me } : {}) }] }
     const id = openId; setTimeout(() => { save(id, p); if (openId === id) drawer() }, 300); return
   }
-  if (t.dataset.etapa) { const v = t.dataset.etapa; if (v !== x.etapa) { const p = { etapa: v, eventos: addEv(x, 'etapa', v) }; if (v !== 'Arquivado') p.motivo = ''; save(openId, p); drawer() } return }
+  if (t.closest('[data-arqopen]')) { arqAberto = openId; drawer(); return }
+  if (t.closest('[data-arqcancel]')) { arqAberto = null; drawer(); return }
+  if (t.dataset.arqmot) { const m = t.dataset.arqmot; arqAberto = null;
+    if (x.etapa === 'Arquivado') { if (m !== x.motivo) save(openId, { motivo: m, eventos: addEv(x, 'arquivo', m) }) }
+    else { const ev = addEv(x, 'etapa', 'Arquivado'); save(openId, { etapa: 'Arquivado', motivo: m, eventos: [...ev, { ...ev[ev.length - 1], tipo: 'arquivo', v: m }] }) }
+    drawer(); return }
+  if (t.dataset.etapa) { arqAberto = null; const v = t.dataset.etapa; if (v !== x.etapa) { const p = { etapa: v, eventos: addEv(x, 'etapa', v) }; if (v !== 'Arquivado') p.motivo = ''; save(openId, p); drawer() } return }
   if (t.dataset.ret != null) { const d = Number(t.dataset.ret); save(openId, { retorno: d ? emDias(d) : '' }); drawer(); return }
   if (t.dataset.prox != null) { if (t.dataset.prox) openDr(t.dataset.prox); return }
   if (t.dataset.contato) { save(openId, { contato: t.dataset.contato, eventos: addEv(x, 'contato', sitLbl(t.dataset.contato, x.origem)) }); drawer(); return }
