@@ -19,6 +19,7 @@ const MODELOS0 = [
   { id: 'm6', ordem: 4, quando: 'terceiro', titulo: '3º contato · responda com um número', texto: '{nome}, pra eu saber como posso te ajudar, me responde só com um número\n1 - Quero conquistar agora\n2 - Quero mais pra frente\n3 - Não tenho interesse' },
 ];
 let cfg = JSON.parse(JSON.stringify(CFG0)), L = {}, M = {}, db = null, user = null, uid = '', me = '', view = 'dia', openId = null, loaded = false;
+let DISC = {}, RELS = [], discPer = 7, discTipo = 'discador';
 let leadTab = 'ativos', simState = null, relDia = '', relPer = 30, iniPer = 30, relTab = 'geral', impRows = [];
 
 // ===== Utilidades =====
@@ -93,7 +94,7 @@ function render() {
   // Bolinha sem número em Assina Aí e Tráfego pago: há lead que chegou nos últimos 3 dias e ainda não foi chamado (mesma regra do destaque).
   const recente = x => ativo(x) && contatoDe(x) === 'formulario' && chegouDate(x) && minsAgo(chegouDate(x)) <= 4320;
   [['nAss', x => x.origem === 'Assina Aí'], ['nNos', x => x.origem === ownO()]].forEach(([i, f]) => { const n = Object.values(L).filter(x => f(x) && recente(x)).length; $(i).textContent = ''; $(i).classList.toggle('dot', n > 0); $(i).title = n ? 'Tem lead novo sem contato' : ''; $(i).setAttribute('aria-label', n ? 'Tem lead novo' : '') });
-  ({ dia: diaADia, nossos, assina, leads, funil, bolsao, relatorios, simulador, tabelas, mensagens, materiais, admin })[view]?.();
+  ({ dia: diaADia, nossos, assina, leads, funil, bolsao, discador, relatorios, simulador, tabelas, mensagens, materiais, admin })[view]?.();
   if (openId && !document.activeElement?.closest?.('#dr')) drawer();
 }
 function route() {
@@ -417,6 +418,44 @@ function funil() {
     <p class="note">Arquivados: ${a.filter(x => x.etapa === 'Arquivado').length} · veja em <a href="#leads" data-tab="arq">Leads › Arquivados</a>.</p>`;
 }
 
+// ===== Discador 3C Plus =====
+function discador() {
+  const P = discPer, d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() - P + 1);
+  const viaOk = e => discTipo === 'todas' || (discTipo === 'discador' ? e.via === 'discador' : e.via !== 'discador');
+  const noPer = e => new Date(e.t) >= d0;
+  const a = vis();
+  const dias = {}; const chamados = new Set(), atend = new Set(); let nLigs = 0;
+  a.forEach(x => evs(x).forEach(e => { if (!noPer(e) || !viaOk(e)) return; const k = evDay(e.t); dias[k] = dias[k] || { lig: 0, ch: new Set(), at: new Set() };
+    if (e.tipo === 'ligacao') { dias[k].lig++; dias[k].ch.add(x.id); chamados.add(x.id); nLigs++ } if (e.tipo === 'atendeu') { dias[k].at.add(x.id); atend.add(x.id) } }));
+  const pct = (n, t) => t ? Math.round(n / t * 100) : 0;
+  const leadsCh = a.filter(x => chamados.has(x.id));
+  const conv = x => conversando(x) || ['Em atendimento', 'Proposta enviada', 'Negociação', 'Fechado'].includes(x.etapa);
+  const res = [['Viraram conversa', leadsCh.filter(x => ativo(x) && conv(x)).length], ['Retorno marcado', leadsCh.filter(x => ativo(x) && !conv(x) && x.retorno).length], ['Arquivados', leadsCh.filter(x => x.etapa === 'Arquivado').length], ['Ainda tentando', leadsCh.filter(x => ativo(x) && !conv(x) && !x.retorno).length]];
+  const grupoDe = x => evs(x).some(e => e.via === 'discador') ? 'Reativação (discador)' : x.origem === ownO() ? 'Tráfego pago' : (x.origem || 'Sem origem');
+  const og = {}; leadsCh.forEach(x => { const g = grupoDe(x); og[g] = og[g] || { ch: 0, at: 0, cv: 0 }; og[g].ch++; if (atend.has(x.id)) og[g].at++; if (conv(x)) og[g].cv++ });
+  const barra = (n, t) => `<span class="taxa">${pct(n, t)}%<i style="width:${Math.max(2, pct(n, t))}px"></i></span>`;
+  const linhasDia = Object.entries(dias).sort((p, q) => q[0].localeCompare(p[0])).map(([k, v]) => `<tr><td>${brDate(k).slice(0, 5)}</td><td class="num">${v.ch.size}</td><td class="num">${v.lig}</td><td class="num">${v.at.size}</td><td class="num">${barra(v.at.size, v.ch.size)}</td></tr>`).join('');
+  // quem atendeu o discador
+  const atDisc = a.map(x => ({ x, e: evs(x).filter(e => e.tipo === 'atendeu' && e.via === 'discador').sort((p, q) => String(q.t).localeCompare(String(p.t)))[0] })).filter(o => o.e).sort((p, q) => String(q.e.t).localeCompare(String(p.e.t)));
+  const qualDe = (x, t) => (evs(x).find(e => e.tipo === 'nota' && e.t === t && /^Discador: /.test(e.v || '')) || {}).v;
+  // bloqueados
+  const B = DISC.bloqueados || {}, lista = Array.isArray(B.lista) ? B.lista : [], tx = B.textos || {};
+  const msgDe = (o, x) => { const t = tx[o.grupo]; if (!t) return ''; return t.replace(/\{cumprimento\}/g, sauda().replace('!', '')).replace(/\{nome\}/g, o.chamar || first(x || {}) || '').replace(/,\s*!/g, '!').replace(/\{consultor\}/g, fullOf(me || (x && x.responsavel))) };
+  const grupos = [['imovel', 'Imóvel'], ['carro', 'Carro'], ['outros', 'Outros interesses']];
+  const bq = grupos.map(([g, lab]) => { const it = lista.filter(o => o.grupo === g); if (!it.length) return ''; const exemplo = tx[g] ? msgDe({ grupo: g, chamar: '[nome]' }, null) : '';
+    return `<div class="dsh" style="margin-top:14px"><h3>${lab} <span class="note">· ${it.length}</span></h3>${tx[g] ? '' : '<p class="note">Sem mensagem pronta: o texto fala de imóvel ou carro.</p>'}</div>${exemplo ? `<div class="msgprev">${esc(exemplo)}</div>` : ''}` +
+      it.map(o => { const x = L[o.id] || Object.values(L).find(y => y.wa === o.id); const ok = x && evs(x).some(e => e.tipo === 'whats' && e.v === 'bloq'); const m = msgDe(o, x), wa = (x && x.wa) || o.id;
+        return `<div class="bq ${ok ? 'ok' : ''}"><div><b ${x ? `class="nm" data-id="${esc(x.id)}" style="cursor:pointer"` : ''}>${esc((x && x.nome) || o.chamar || 'Sem nome')}</b>${ok ? ' <span class="tag">Mensagem enviada</span>' : ''}<div class="note">${esc((x && x.telefone) || o.id)}${o.chamar ? ' · chamar de ' + esc(o.chamar) : ''}${x ? ' · ' + esc(x.etapa) : ''}</div></div><div class="row">${m ? `<a class="wa" href="https://wa.me/${esc(wa)}?text=${encodeURIComponent(m)}" target="_blank" rel="noopener"${x ? ` data-wasend="${esc(x.id)}" data-k="bloq"` : ''}>${ok ? 'Abrir de novo' : 'Abrir WhatsApp'}</a>` : ''}${x ? `<button data-id="${esc(x.id)}">Ficha</button>` : ''}</div></div>` }).join('') }).join('');
+  const enviados = lista.filter(o => { const x = L[o.id]; return x && evs(x).some(e => e.tipo === 'whats' && e.v === 'bloq') }).length;
+  $('v-discador').innerHTML = head('Discador 3C Plus', ver() ? 'Leads de ' + esc(ver()) : 'Toda a equipe', '') +
+    `<div class="ptab">${[[1, 'Hoje'], [2, 'Ontem e hoje'], [7, '7 dias'], [30, '30 dias']].map(([n, l]) => `<button data-discper="${n}" class="${n === P ? 'on' : ''}">${l}</button>`).join('')}<span style="width:12px"></span>${[['discador', 'Só discador'], ['manual', 'Só manuais'], ['todas', 'Todas']].map(([k, l]) => `<button data-disctipo="${k}" class="${k === discTipo ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="kpis"><div class="kpi"><span>Leads chamados</span><b>${chamados.size}</b></div><div class="kpi"><span>Ligações</span><b>${nLigs}</b></div><div class="kpi"><span>Atenderam</span><b>${atend.size}</b></div><div class="kpi ${atend.size ? '' : 'hot'}"><span>Taxa de atendimento</span><b>${pct(atend.size, chamados.size)}%</b></div></div>
+    <div class="cards"><div class="box"><h3>Por dia</h3><div class="tbl scroll"><table class="dtab"><thead><tr><th>Dia</th><th class="num">Chamados</th><th class="num">Ligações</th><th class="num">Atenderam</th><th class="num">Taxa</th></tr></thead><tbody>${linhasDia || '<tr><td colspan="5">Nenhuma ligação no período.</td></tr>'}</tbody></table></div></div>
+     <div class="box"><h3>O que aconteceu com quem foi chamado</h3>${hbars(res)}<h3 style="margin-top:18px">Por origem</h3><div class="tbl scroll"><table class="dtab"><thead><tr><th>Origem</th><th class="num">Chamados</th><th class="num">Atenderam</th><th class="num">Taxa</th><th class="num">Conversa</th></tr></thead><tbody>${Object.entries(og).sort((p, q) => q[1].ch - p[1].ch).map(([g, v]) => `<tr><td>${esc(g)}</td><td class="num">${v.ch}</td><td class="num">${v.at}</td><td class="num">${barra(v.at, v.ch)}</td><td class="num">${v.cv}</td></tr>`).join('') || '<tr><td colspan="5">Sem dados.</td></tr>'}</tbody></table></div></div></div>
+    <div class="box" style="margin-top:16px"><h3>Quem atendeu o discador <span class="note">· ${atDisc.length}</span></h3>${atDisc.map(({ x, e }) => `<div class="bq"><div><b class="nm" data-id="${esc(x.id)}" style="cursor:pointer">${esc(x.nome || 'Sem nome')}</b><div class="note">${esc(x.telefone || '')} · ${quando(e.t)} · ${esc(x.etapa)}${qualDe(x, e.t) ? ' · ' + esc(qualDe(x, e.t).replace('Discador: ', '')) : ''}</div></div><div class="row"><button data-id="${esc(x.id)}">Ficha</button></div></div>`).join('') || '<p class="note">Ninguém atendeu pelo discador ainda.</p>'}</div>
+    <div class="box" style="margin-top:16px"><h3>Linha bloqueada: mandar WhatsApp <span class="note">· ${lista.length}${lista.length ? ' · ' + enviados + ' enviadas' : ''}</span></h3><p class="note">${B.origem ? esc(B.origem) + '. ' : ''}O botão abre o seu WhatsApp com a mensagem pronta; você confere e envia. Mande uma a cada 2 minutos e pare se alguém reclamar ou o WhatsApp avisar.</p>${bq || '<p class="note">Nenhuma lista de bloqueados guardada.</p>'}</div>`;
+}
+
 function bolsao() {
   const it = Object.values(L).filter(noBolsao).sort(byVal);
   const hist = Object.values(L).flatMap(x => evs(x).filter(e => e.tipo === 'bolsao').map(e => ({ ...e, nome: x.nome, id: x.id }))).sort((p, q) => q.t.localeCompare(p.t)).slice(0, 20);
@@ -446,9 +485,13 @@ function relDiaHtml() {
 }
 
 function relatorios() {
-  const tabs = [['geral', 'Visão geral'], ['dia', 'Relatório do dia e equipe']];
+  const tabs = [['geral', 'Visão geral'], ['dia', 'Relatório do dia e equipe'], ['diarios', 'Relatórios do dia']];
   $('v-relatorios').innerHTML = head('Relatórios', ver() ? 'Leads de ' + esc(ver()) : 'Toda a equipe', novoBtn) +
-    `<div class="tabs">${tabs.map(t => `<button data-rtab="${t[0]}" class="${t[0] === relTab ? 'on' : ''}">${t[1]}</button>`).join('')}</div>` + (relTab === 'dia' ? relDiaHtml() : relGeral());
+    `<div class="tabs">${tabs.map(t => `<button data-rtab="${t[0]}" class="${t[0] === relTab ? 'on' : ''}">${t[1]}</button>`).join('')}</div>` + (relTab === 'dia' ? relDiaHtml() : relTab === 'diarios' ? relDiarios() : relGeral());
+}
+function relDiarios() {
+  const r = RELS.slice().sort((p, q) => String(q.data || '').localeCompare(String(p.data || '')) || String(q.criado || '').localeCompare(String(p.criado || '')));
+  return r.map(x => `<div class="relcard"><div class="row" style="justify-content:space-between"><b>${esc(x.titulo || 'Relatório')}</b><span class="note">${x.data ? brDate(String(x.data)) : ''}${x.fonte ? ' · ' + esc(x.fonte) : ''}</span></div><pre>${esc(x.texto || '')}</pre></div>`).join('') || '<p class="note">Nenhum relatório guardado ainda. Os resumos do dia (anúncio do Meta, discador) aparecem aqui.</p>';
 }
 
 // ===== Simulador =====
@@ -664,6 +707,8 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('click', async e => {
   const t = e.target, x = L[openId];
+  if (t.closest('[data-discper]')) { discPer = Number(t.closest('[data-discper]').dataset.discper); discador(); return }
+  if (t.closest('[data-disctipo]')) { discTipo = t.closest('[data-disctipo]').dataset.disctipo; discador(); return }
   if (t.closest('[data-comecar]')) { const f = window.__fila || []; if (f.length) { window.__filaSnap = [...f]; openDr(f[0]) } return }
   if (t.closest('[data-arqcard]')) { const id = t.closest('[data-arqcard]').dataset.arqcard; arqAberto = id; openDr(id); return }
   if (t.closest('[data-lpag]')) { leadPag += 100; leads(); return }
@@ -695,7 +740,7 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-wasend]')) { const a = t.closest('[data-wasend]'), id = a.dataset.wasend, y = L[id]; setTimeout(() => save(id, { wa_enviado: true, eventos: addEv(y, 'whats', a.dataset.k) }), 300); return }
   if (t.closest('[data-fav]')) { e.stopPropagation(); const id = t.closest('[data-fav]').dataset.fav; save(id, { favorito: !L[id].favorito }); if (openId) drawer(); return }
   if (t.closest('[data-pegar]')) { const id = t.closest('[data-pegar]').dataset.pegar; if (!me) { askMe(); return } const y = L[id]; save(id, { responsavel: me, eventos: addEv(y, 'bolsao', null, { de: y.responsavel || '', para: me }) }); return }
-  if (t.closest('.fc button[data-id]')) { openDr(t.closest('[data-id]').dataset.id); return }
+  if (t.closest('.fc button[data-id], .bq button[data-id]')) { openDr(t.closest('[data-id]').dataset.id); return }
   const row = t.closest('[data-id]'); if (row && !t.closest('#dr') && !t.closest('a,button:not(.cd)')) { openDr(row.dataset.id); return }
   if (t.closest('.cd')) { openDr(t.closest('.cd').dataset.id); return }
   if (t.id === 'ov' || t.closest('[data-closedr]')) return closeDr();
@@ -776,6 +821,8 @@ const tm = setTimeout(() => banner(document.getElementById('login')?.hidden === 
     render();
   }, () => { });
   db.collection('modelos').onSnapshot(s => { if (!s.metadata?.fromCache || s.docs.length) { const n = {}; s.docs.forEach(d => n[d.id] = { id: d.id, ...d.data() }); M = s.docs.length ? n : Object.fromEntries(MODELOS0.map(m => [m.id, m])); render() } }, () => { M = Object.fromEntries(MODELOS0.map(m => [m.id, m])) });
+  db.collection('discador').onSnapshot(s => { DISC = {}; s.docs.forEach(d => DISC[d.id] = d.data()); if (view === 'discador') render() }, () => { });
+  db.collection('relatorios').onSnapshot(s => { RELS = s.docs.map(d => ({ id: d.id, ...d.data() })); if (view === 'relatorios') render() }, () => { });
   db.collection('leads').onSnapshot(s => { clearTimeout(tm); banner(''); const n = {}; s.docs.forEach(d => n[d.id] = { id: d.id, etapa: 'Novo', ...d.data() }); L = n; loaded = true; render() }, err => { clearTimeout(tm); banner('Erro ao carregar: ' + (err.message || err)) });
 })();
 M = Object.fromEntries(MODELOS0.map(m => [m.id, m]));
