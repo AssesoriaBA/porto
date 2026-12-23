@@ -38,7 +38,7 @@ const first = x => { const nm = (x.nome || '').trim(); if (/^(sem nome|cliente)\
 const sauda = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia!' : h < 18 ? 'Boa tarde!' : 'Boa noite!' };
 const evs = x => Array.isArray(x.eventos) ? x.eventos : [];
 // Ligação do discador que deu linha bloqueada não tocou: não conta como ligação nem como contato.
-const ligOk = e => e.tipo === 'ligacao' && !e.bloq;
+const ligOk = e => e.tipo === 'ligacao' && !e.bloq && !e.repetida; // repetida: mesma ligação gravada de novo no mesmo minuto (CRM antigo)
 const nLig = x => evs(x).filter(ligOk).length;
 const ligHoje = x => evs(x).some(e => ligOk(e) && evDay(e.t) === hoje());
 const INTER = ['ligacao', 'atendeu', 'whats'];
@@ -671,7 +671,7 @@ function drawer() {
     <div style="margin-top:8px">${evs(x).slice().reverse().map(e => `<div class="ev"><time>${fmtT(e.t)}</time><div>${esc(lbl(e))}${e.por ? ` <span class="note">· ${esc(e.por)}</span>` : ''}</div></div>`).join('') || '<p class="note">Sem registros ainda.</p>'}</div></div>
   </div>`;
 }
-function lbl(e) { return { ligacao: e.bloq ? 'Discador: linha bloqueada (não tocou)' : 'Ligação' + (e.via === 'discador' ? ' pelo discador' : ''), atendeu: 'Atendeu a ligação', whats: 'WhatsApp enviado', criado: 'Lead cadastrado' + (e.v ? ' · ' + e.v : ''), contato: 'Situação do contato: ' + (e.v || '') }[e.tipo] || (e.tipo === 'etapa' ? 'Etapa: ' + e.v : e.tipo === 'arquivo' ? 'Arquivado: ' + e.v : e.tipo === 'bolsao' ? `Pego do bolsão: ${e.de || 'sem dono'} → ${e.para}` : e.tipo === 'consultor' ? 'Consultor: ' + e.v : e.tipo === 'nota' ? e.v : (e.v || e.tipo)) }
+function lbl(e) { return { ligacao: e.bloq ? 'Discador: linha bloqueada (não tocou)' : e.repetida ? 'Ligação repetida (não conta)' : 'Ligação' + (e.via === 'discador' ? ' pelo discador' : ''), atendeu: 'Atendeu a ligação', whats: 'WhatsApp enviado', criado: 'Lead cadastrado' + (e.v ? ' · ' + e.v : ''), contato: 'Situação do contato: ' + (e.v || '') }[e.tipo] || (e.tipo === 'etapa' ? 'Etapa: ' + e.v : e.tipo === 'arquivo' ? 'Arquivado: ' + e.v : e.tipo === 'bolsao' ? `Pego do bolsão: ${e.de || 'sem dono'} → ${e.para}` : e.tipo === 'consultor' ? 'Consultor: ' + e.v : e.tipo === 'nota' ? e.v : (e.v || e.tipo)) }
 const emDias = d => { const t = new Date(); t.setDate(t.getDate() + d); return ymd(t) };
 function openDr(id) { if (view === 'dia' && (window.__fila || []).includes(id) && !(window.__filaSnap || []).includes(id)) window.__filaSnap = [...window.__fila]; if (view !== 'dia') window.__filaSnap = []; openId = id; drawer(); $('dr').scrollTop = 0; $('dr').classList.add('on'); $('ov').classList.add('on') }
 function closeDr() { openId = null; $('dr').classList.remove('on'); $('ov').classList.remove('on') }
