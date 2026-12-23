@@ -19,7 +19,7 @@ const MODELOS0 = [
   { id: 'm6', ordem: 4, quando: 'terceiro', titulo: '3º contato · responda com um número', texto: '{nome}, pra eu saber como posso te ajudar, me responde só com um número\n1 - Quero conquistar agora\n2 - Quero mais pra frente\n3 - Não tenho interesse' },
 ];
 let cfg = JSON.parse(JSON.stringify(CFG0)), L = {}, M = {}, db = null, user = null, uid = '', me = '', view = 'dia', openId = null, loaded = false;
-let leadTab = 'fazer', simState = null, relDia = '', relPer = 30, iniPer = 30, relTab = 'geral', impRows = [];
+let leadTab = 'ativos', simState = null, relDia = '', relPer = 30, iniPer = 30, relTab = 'geral', impRows = [];
 
 // ===== Utilidades =====
 const $ = i => document.getElementById(i);
@@ -305,37 +305,45 @@ const temWhats = x => !!x.wa_enviado || evs(x).some(e => e.tipo === 'whats');
 const conversando = x => contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu');
 const semContato = x => nLig(x) === 0 && !temWhats(x) && !conversando(x) && contatoDe(x) === 'formulario';
 const FRENTE = ['Novo', 'Tentando contato'];
+const fezHoje = x => evs(x).some(e => INTER.includes(e.tipo) && evDay(e.t) === hoje());
 function diaADia() {
   const a = vis().filter(ativo).filter(passaDiaF), d = hoje(), m = cfg.meta || 6;
   const ret = x => x.retorno && x.retorno <= d, futuro = x => x.retorno && x.retorno > d;
-  const livre = x => !ret(x) && !futuro(x);
+  const livre = x => !ret(x) && !futuro(x) && !fezHoje(x);
+  const novo = x => chegouDate(x) && minsAgo(chegouDate(x)) <= 2880;
+  const feitos = a.filter(x => fezHoje(x) && !ret(x)).sort((p, q) => lastEv(q) - lastEv(p));
   const g = [
-    ['Retornos de hoje e atrasados', a.filter(ret).sort((p, q) => p.retorno.localeCompare(q.retorno))],
-    ['Ainda sem contato', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && semContato(x)).sort(byVal)],
-    ['Ligar de novo hoje', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && !semContato(x) && !conversando(x) && nLig(x) < m && !ligHoje(x)).sort((p, q) => nLig(p) - nLig(q) || byVal(p, q))],
-    [`Chegaram a ${m} ligações: arquivar ou marcar retorno`, a.filter(x => livre(x) && FRENTE.includes(x.etapa) && !conversando(x) && nLig(x) >= m && !ligHoje(x)).sort(byVal)],
-    ['Conversando ou em atendimento, sem novidade há 2 dias', a.filter(x => livre(x) && (!FRENTE.includes(x.etapa) || conversando(x)) && minsAgo(lastEv(x)) > 2880).sort(byVal)],
-    ['Já liguei hoje', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && !conversando(x) && ligHoje(x))]
+    ['Retornos de hoje e atrasados', 'Você marcou para ligar até hoje.', a.filter(ret).sort((p, q) => p.retorno.localeCompare(q.retorno))],
+    ['Novos sem contato', 'Chegaram nos últimos 2 dias e ninguém falou ainda.', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && semContato(x) && novo(x)).sort((p, q) => chegouDate(q) - chegouDate(p))],
+    ['Ligar de novo', `Já tentou, ainda não atendeu. Menos de ${m} ligações.`, a.filter(x => livre(x) && FRENTE.includes(x.etapa) && !semContato(x) && !conversando(x) && nLig(x) < m).sort((p, q) => nLig(p) - nLig(q) || byVal(p, q))],
+    ['Conversas paradas', 'Em conversa, sem novidade há 2 dias ou mais.', a.filter(x => livre(x) && (!FRENTE.includes(x.etapa) || conversando(x)) && minsAgo(lastEv(x)) > 2880).sort(byVal)],
+    ['Ainda sem contato, mais antigos', 'Chegaram há mais de 2 dias e ninguém falou ainda.', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && semContato(x) && !novo(x)).sort(byVal)],
+    [`Chegaram a ${m} ligações`, 'Decida: arquivar ou marcar um retorno.', a.filter(x => livre(x) && FRENTE.includes(x.etapa) && !conversando(x) && nLig(x) >= m).sort(byVal)]
   ];
   const LIM = 20;
+  const fila = g.flatMap(([, , it]) => it.map(x => x.id));
+  window.__fila = fila;
   const ligs = vis().reduce((s, x) => s + evs(x).filter(e => e.tipo === 'ligacao' && evDay(e.t) === d).length, 0);
-  window.__fila = g.flatMap(([, it]) => it.map(x => x.id));
-  $('v-dia').innerHTML = head('Dia a dia', `${ver() ? 'Fila de ' + esc(ver()) : 'Fila da equipe'} · ${ligs} ligações registradas hoje · meta de ${m} ligações por lead`, novoBtn) +
-    filtroDia() + `<div class="tbl scroll"><table class="stack">${thLead()}<tbody>${g.map(([t, it], gi) => it.length ? `<tr class="grpr"><td colspan="9">${t} · ${it.length}</td></tr>` + (diaMais.has(gi) ? it : it.slice(0, LIM)).map(x => rowLead(x)).join('') + (it.length > LIM ? `<tr><td colspan="9"><button class="l" data-diamais="${gi}">${diaMais.has(gi) ? 'Mostrar menos' : 'Ver mais ' + (it.length - LIM)}</button></td></tr>` : '') : '').join('') || (diaF.de || diaF.ate || diaF.orig.length || diaF.et.length ? '<tr><td colspan="9">Nenhum lead com esses filtros.</td></tr>' : '<tr><td colspan="9">Fila vazia por hoje.</td></tr>')}</tbody></table></div>`;
+  const paraLigar = g.slice(1).reduce((s, [, , it]) => s + it.length, 0);
+  const sec = (t, sub, it, gi, feito) => it.length ? `<div class="dsec"><div class="dsh"><h3>${t} <span class="note">· ${it.length}</span></h3><p class="note">${sub}</p></div>${filaCards(diaMais.has(gi) ? it : it.slice(0, LIM), { feito })}${it.length > LIM ? `<button class="l" style="margin-top:10px" data-diamais="${gi}">${diaMais.has(gi) ? 'Mostrar menos' : 'Ver mais ' + (it.length - LIM)}</button>` : ''}</div>` : '';
+  $('v-dia').innerHTML = head('Dia a dia', `${ver() ? 'Fila de ' + esc(ver()) : 'Fila da equipe'} · meta de ${m} ligações por lead`, novoBtn) +
+    `<div class="kpis dkpi"><div class="kpi"><span>Para ligar hoje</span><b>${paraLigar}</b></div><div class="kpi ${g[0][2].length ? 'hot' : ''}"><span>Retornos de hoje</span><b>${g[0][2].length}</b></div><div class="kpi"><span>Feitos hoje</span><b>${feitos.length}</b><span>${ligs} ${ligs === 1 ? 'ligação' : 'ligações'}</span></div>
+     <div class="kpi dstart">${fila.length ? `<button class="p" data-comecar>Começar a ligar</button><span>Abre o primeiro da fila. Na ficha, use Próximo.</span>` : '<span>Nada na fila agora.</span>'}</div></div>` +
+    filtroDia() + (g.map(([t, sub, it], gi) => sec(t, sub, it, gi, false)).join('') + sec('Feitos hoje', 'Já teve ligação, WhatsApp ou atendimento hoje.', feitos, 99, true) || (diaF.de || diaF.ate || diaF.orig.length || diaF.et.length ? '<p class="note">Nenhum lead com esses filtros.</p>' : '<p class="note">Fila vazia por hoje.</p>'));
 }
 
 let filaLote = '', filaArq = false, filaC2S = false;
 const realVal = x => (x.valor || 0);
-function filaCards(it) {
+function filaCards(it, opt = {}) {
   return `<div class="fila">${it.map(x => {
     const n = nLig(x), m = cfg.meta || 6, wa = x.wa, nm1 = fill(M.m1 ? M.m1.texto : 'Oi, {nome}! Tudo bem? Aqui é o {consultor}, consultor da Porto Seguro. Tentei te ligar agora há pouco.', x), nm2 = M.m2 ? textoMsg(M.m2, x) : 'Estou entrando em contato porque você buscou informações sobre crédito pra carro ou casa. O que você está buscando conquistar hoje?', nr = M.m7 && x.origem === 'Assina Aí' ? fill(M.m7.texto, x) : '', nm4 = fill(M.m6 ? M.m6.texto : '{nome}, pra eu saber como posso te ajudar, me responde só com um número\n1 - Quero conquistar agora\n2 - Quero mais pra frente\n3 - Não tenho interesse', x), nm3 = fill(M.m3 ? M.m3.texto : '{saudacao}\n\n{nome}, uma dúvida rápida. Esse plano de conquistar {conquista} é pra agora ou pra mais pra frente?', x);
     const sent = evs(x).filter(e => e.tipo === 'whats').map(e => e.v);
     const btn = (k, lab, t) => `<a class="wa" href="https://wa.me/${esc(wa)}?text=${encodeURIComponent(t)}" target="_blank" rel="noopener" data-wasend="${esc(x.id)}" data-k="${k}">${lab}${sent.includes(k) ? ' ✓' : ''}</a>`;
     const first = !evs(x).some(e => e.tipo === 'atendeu') && (!sent.includes('m1') || !sent.includes('m2'));
-    return `<div class="fc ${!ativo(x) ? 'done' : ''}"><div class="top"><div><div class="nm" data-id="${esc(x.id)}">${esc(x.nome || 'Sem nome')}</div>${fromC2S(x) ? '<span class="tag c">Também no C2S</span>' : ''}<div class="note">${esc(x.telefone)} · ${esc(x.interesse || '')}${x.lote ? ' · lote ' + esc(x.lote) : ''}</div></div><div class="val">${kv(x.valor)}</div></div>
+    return `<div class="fc ${!ativo(x) || opt.feito ? 'done' : ''}"><div class="top"><div><div class="nm" data-id="${esc(x.id)}">${esc(x.nome || 'Sem nome')}</div>${fromC2S(x) ? '<span class="tag c">Também no C2S</span>' : ''}<div class="note">${esc(x.telefone)} · ${esc(x.interesse || '')}${x.lote ? ' · lote ' + esc(x.lote) : ''}</div></div><div class="val">${kv(x.valor)}</div></div>
     ${dots(x)}<div class="note">${n}/${m} ligações${ligHoje(x) ? ' · ligou hoje' : ''} · ${esc(x.etapa)}${x.etapa === 'Arquivado' ? ' · ' + esc(x.motivo || '') : ''}</div>
     ${x.obs ? `<div class="note">${esc(x.obs).slice(0, 140)}</div>` : ''}
-    ${ativo(x) ? `<div class="act"><button class="p" data-lig="${esc(x.id)}">Já liguei</button>${wa ? (nr && first && !sent.includes('m7') && !sent.includes('m1') ? btn('m7', 'WhatsApp reativação', nr) : '') + (first ? btn('m1', 'WhatsApp 1', nm1) + btn('m2', 'WhatsApp 2', nm2) : !sent.includes('m3') ? btn('m3', 'WhatsApp 2º contato', nm3) : btn('m6', 'WhatsApp 3º contato', nm4)) : ''}<button data-id="${esc(x.id)}">Ficha</button></div>` : `<div class="act"><button data-id="${esc(x.id)}">Ficha</button></div>`}</div>`
+    ${ativo(x) ? `<div class="act"><button class="p" data-lig="${esc(x.id)}">Já liguei</button>${wa ? (nr && first && !sent.includes('m7') && !sent.includes('m1') ? btn('m7', 'WhatsApp reativação', nr) : '') + (first ? btn('m1', 'WhatsApp 1', nm1) + btn('m2', 'WhatsApp 2', nm2) : !sent.includes('m3') ? btn('m3', 'WhatsApp 2º contato', nm3) : btn('m6', 'WhatsApp 3º contato', nm4)) : ''}<button data-id="${esc(x.id)}">Ficha</button><button class="btnarq" data-arqcard="${esc(x.id)}">Arquivar</button></div>` : `<div class="act"><button data-id="${esc(x.id)}">Ficha</button></div>`}</div>`
   }).join('') || '<p class="note">Nenhum lead aqui.</p>'}</div>`;
 }
 function assina() {
@@ -371,22 +379,35 @@ function nossos() {
     <div class="cards" style="margin-top:16px"><div class="box"><h3>Objetivos</h3>${hbars(Object.entries(obj).sort((p, q) => q[1] - p[1]))}</div><div class="box"><h3>Cidades</h3>${hbars(Object.entries(cid).sort((p, q) => q[1] - p[1]))}</div>${gastoBox()}</div>`;
 }
 
+let leadPag = 100, leadSig = '';
+const ultAcao = x => evs(x).filter(e => e.tipo !== 'criado').slice().sort((p, q) => String(q.t).localeCompare(String(p.t)))[0] || null;
+function quando(t) {
+  const dt = new Date(t), d0 = new Date(); d0.setHours(0, 0, 0, 0); const dias = Math.floor((d0 - new Date(dt.getFullYear(), dt.getMonth(), dt.getDate())) / 864e5);
+  const h = pad(dt.getHours()) + ':' + pad(dt.getMinutes());
+  return dias <= 0 ? 'hoje ' + h : dias === 1 ? 'ontem ' + h : pad(dt.getDate()) + '/' + pad(dt.getMonth() + 1);
+}
+const acaoTxt = e => ({ ligacao: 'Ligou', atendeu: 'Atendeu', whats: 'WhatsApp', nota: 'Anotação', etapa: 'Etapa: ' + (e.v || ''), arquivo: 'Arquivou', contato: e.v || 'Contato', consultor: 'Consultor: ' + (e.v || '') }[e.tipo] || lbl(e));
 function leads() {
-  const prev = $('lq') ? { q: $('lq').value, o: $('lo').value, c: $('lc').value, t: $('lt').value, f: $('lf').value } : { q: '', o: '', c: '', t: '', f: '' };
-  const tabs = [['fazer', 'A fazer'], ['futuras', 'Futuras'], ['fav', 'Favoritos'], ['todos', 'Todos'], ['arq', 'Arquivados'], ['fech', 'Fechados']];
-  const d = hoje();
-  const f = { fazer: x => ativo(x) && !(x.retorno && x.retorno > d), futuras: x => ativo(x) && x.retorno && x.retorno > d || x.motivo === 'Retorno futuro', fav: x => x.favorito, todos: () => true, arq: x => x.etapa === 'Arquivado', fech: x => x.etapa === 'Fechado' }[leadTab];
+  if (!['ativos', 'arq', 'fech'].includes(leadTab)) leadTab = 'ativos';
+  const prev = $('lq') ? { q: $('lq').value, c: $('lc').value, o: $('lo').value, r: $('lr').value, l: $('ll').value } : { q: '', c: '', o: '', r: ver() || '', l: '' };
+  const tabs = [['ativos', 'Ativos', ativo], ['arq', 'Arquivados', x => x.etapa === 'Arquivado'], ['fech', 'Fechados', x => x.etapa === 'Fechado']];
+  const todos = Object.values(L), f = tabs.find(t => t[0] === leadTab)[2];
   const q = prev.q.trim().toLowerCase(), qd = q.replace(/\D/g, '');
-  const it = vis().filter(f).filter(x => (!prev.o || x.origem === prev.o) && (!prev.f || (prev.f === 'c2s') === fromC2S(x)) && (!prev.t || (x.etiquetas || []).includes(prev.t)) && (!prev.c || x.etapa === prev.c) && (!q || (x.nome || '').toLowerCase().includes(q) || (qd && (x.wa || '').includes(qd))));
-  const m = cfg.meta || 6;
-  const groups = [['Ainda sem contato', x => nLig(x) === 0]]; for (let i = 1; i < m; i++) groups.push([i + (i > 1 ? ' ligações' : ' ligação'), x => nLig(x) === i]); groups.push([`Meta de ${m} cumprida`, x => nLig(x) >= m]);
-  const body = (leadTab === 'fazer' ? groups : [['', () => true]]).map(([t, fn]) => { const r = it.filter(fn).sort(byVal); return r.length ? (t ? `<tr class="grpr"><td colspan="9">${t} · ${r.length}</td></tr>` : '') + r.map(x => rowLead(x)).join('') : '' }).join('');
-  $('v-leads').innerHTML = head('Leads', `${it.length} leads nesta aba`, `<button data-copylist>Copiar lista</button>${novoBtn}`) +
-    `<div class="tabs">${tabs.map(t => `<button data-ltab="${t[0]}" class="${t[0] === leadTab ? 'on' : ''}">${t[1]} <span class="note">${vis().filter({ fazer: x => ativo(x) && !(x.retorno && x.retorno > d), futuras: x => ativo(x) && x.retorno && x.retorno > d || x.motivo === 'Retorno futuro', fav: x => x.favorito, todos: () => true, arq: x => x.etapa === 'Arquivado', fech: x => x.etapa === 'Fechado' }[t[0]]).length}</span></button>`).join('')}</div>
-    <div class="bar"><input id="lq" placeholder="Buscar nome ou telefone" value="${esc(prev.q)}"><select id="lo"><option value="">Todas as origens</option>${cfg.origens.map(o => `<option ${o === prev.o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select><select id="lc"><option value="">Todas as etapas</option>${[...ETAPAS, 'Arquivado'].map(o => `<option ${o === prev.c ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select><select id="lf"><option value="">C2S e outros</option><option value="c2s" ${prev.f === 'c2s' ? 'selected' : ''}>Só os que vieram do C2S</option><option value="nao" ${prev.f === 'nao' ? 'selected' : ''}>Só os que não vieram do C2S</option></select><select id="lt"><option value="">Todas as etiquetas</option>${cfg.etiquetas.map(o => `<option ${o === prev.t ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
-    <div class="tbl scroll"><table class="stack">${thLead()}<tbody>${body || '<tr><td colspan="9">Nenhum lead aqui.</td></tr>'}</tbody></table></div>`;
+  const passa = x => (!prev.c || x.etapa === prev.c) && (!prev.o || x.origem === prev.o) && (!prev.r || (prev.r === '-' ? !x.responsavel : x.responsavel === prev.r)) && (!prev.l || x.lote === prev.l) && (!q || (x.nome || '').toLowerCase().includes(q) || (qd && ((x.wa || '') + (x.telefone || '').replace(/\D/g, '')).includes(qd)));
+  const tLast = x => { const d = lastEv(x); return d ? d.getTime() || 0 : 0 }; const it = todos.filter(f).filter(passa).sort((p, q2) => tLast(q2) - tLast(p));
+  const sig = JSON.stringify([leadTab, prev]); if (sig !== leadSig) { leadSig = sig; leadPag = 100 }
+  const lotes = [...new Set(todos.map(x => x.lote).filter(Boolean))].sort((p, q2) => { const k = l => { const [dd, mm] = String(l).split('/').map(Number); return (mm || 0) * 100 + (dd || 0) }; return k(q2) - k(p) });
+  const origs = [...new Set([...cfg.origens, ...todos.map(x => x.origem).filter(Boolean)])];
+  const opt = (v, cur, lab) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(lab ?? v)}</option>`;
+  const etapas = leadTab === 'ativos' ? ETAPAS.filter(e => e !== 'Fechado') : [];
+  const row = x => { const u = ultAcao(x); return `<tr class="rw" data-id="${esc(x.id)}"><td><button class="star ${x.favorito ? 'on' : ''}" data-fav="${esc(x.id)}" aria-label="Favorito">★</button></td><td><b>${esc(x.nome || 'Sem nome')}</b>${(x.etiquetas || []).map(t => `<span class="tag ${t === 'Quente' ? 'c' : ''}">${esc(t)}</span>`).join('')}<div class="note">${esc(x.telefone || '')}${x.origem ? ' · ' + esc(x.origem) : ''}</div></td><td>${esc(x.etapa)}${x.etapa === 'Arquivado' && x.motivo ? `<div class="note">${esc(x.motivo)}</div>` : ''}</td><td>${u ? `${esc(acaoTxt(u))}<div class="note">${quando(u.t)}${u.por ? ' · ' + esc(u.por) : ''}</div>` : '<span class="note">Nenhuma ainda</span>'}</td><td>${x.retorno ? (x.retorno < hoje() ? '<b style="color:var(--cor)">' + brDate(x.retorno).slice(0, 5) + ' atrasado</b>' : x.retorno === hoje() ? '<b>Hoje</b>' : brDate(x.retorno).slice(0, 5)) : '<span class="note">—</span>'}</td><td>${esc(x.responsavel || '—')}</td></tr>` };
+  $('v-leads').innerHTML = head('Leads', 'A base inteira. Busque, filtre e abra a ficha.', `<button data-copylist>Copiar lista</button>${novoBtn}`) +
+    `<div class="tabs">${tabs.map(([k, lab, fn]) => `<button data-ltab="${k}" class="${k === leadTab ? 'on' : ''}">${lab} <span class="note">${todos.filter(fn).length}</span></button>`).join('')}</div>
+    <div class="bar"><input id="lq" placeholder="Buscar nome ou telefone" value="${esc(prev.q)}">${etapas.length ? `<select id="lc"><option value="">Todas as etapas</option>${etapas.map(e => opt(e, prev.c)).join('')}</select>` : '<input type="hidden" id="lc" value="">'}<select id="lo"><option value="">Todas as origens</option>${origs.map(o => opt(o, prev.o)).join('')}</select><select id="lr"><option value="">Todos os consultores</option>${cfg.equipe.map(e => opt(e.n, prev.r)).join('')}${opt('-', prev.r, 'Sem consultor')}</select><select id="ll"><option value="">Todos os lotes</option>${lotes.map(l => opt(l, prev.l, 'Lote ' + l)).join('')}</select></div>
+    <p class="note" style="margin:0 0 8px">${it.length} ${it.length === 1 ? 'lead' : 'leads'} · os com atividade mais recente primeiro</p>
+    <div class="tbl scroll"><table class="stack"><thead><tr><th></th><th>Nome</th><th>Etapa</th><th>Última ação</th><th>Próximo retorno</th><th>Consultor</th></tr></thead><tbody>${it.slice(0, leadPag).map(row).join('') || '<tr><td colspan="6">Nenhum lead com esses filtros.</td></tr>'}</tbody></table></div>
+    ${it.length > leadPag ? `<button class="l" style="margin-top:10px" data-lpag>Ver mais ${Math.min(100, it.length - leadPag)} de ${it.length - leadPag}</button>` : ''}`;
   window.__lista = it;
-  if (prev.q && document.activeElement?.id !== 'lq') { }
 }
 
 function funil() {
@@ -632,7 +653,7 @@ $('md').addEventListener('click', e => { if (e.target.id === 'md') closeMd() });
 document.addEventListener('input', e => { if (['lq'].includes(e.target.id)) { const p = e.target.selectionStart; leads(); $('lq').focus(); try { $('lq').setSelectionRange(p, p) } catch (_) { } } });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (['lo', 'lc', 'lt', 'lf'].includes(t.id)) leads();
+  if (['lo', 'lc', 'lr', 'll'].includes(t.id)) leads();
   if (t.id === 'dfDe' || t.id === 'dfAte') { diaF[t.id === 'dfDe' ? 'de' : 'ate'] = t.value; saveDiaF(); diaADia(); return }
   if (t.id === 'aLote') { filaLote = t.value; assina(); return }
   if (t.id === 'aArq') { filaArq = t.checked; assina(); return }
@@ -643,6 +664,9 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('click', async e => {
   const t = e.target, x = L[openId];
+  if (t.closest('[data-comecar]')) { const f = window.__fila || []; if (f.length) { window.__filaSnap = [...f]; openDr(f[0]) } return }
+  if (t.closest('[data-arqcard]')) { const id = t.closest('[data-arqcard]').dataset.arqcard; arqAberto = id; openDr(id); return }
+  if (t.closest('[data-lpag]')) { leadPag += 100; leads(); return }
   if (t.closest('[data-diamais]')) { const gi = Number(t.closest('[data-diamais]').dataset.diamais); diaMais.has(gi) ? diaMais.delete(gi) : diaMais.add(gi); diaADia(); return }
   if (t.closest('[data-dfopen]')) { diaF.open = !diaF.open; diaADia(); return }
   if (t.closest('[data-dfclear]')) { diaF = { de: '', ate: '', orig: [], et: [], open: diaF.open }; saveDiaF(); diaADia(); return }
