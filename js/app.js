@@ -301,8 +301,9 @@ function resDisc(x) {
 const CT_HOJE = { atendeu: 'falei com ele', whats: 'mandei WhatsApp', contato: 'mudei o contato' };
 const contatoHoje = x => evs(x).filter(e => CT_HOJE[e.tipo] && evDay(e.t) === hoje()).sort(porT)[0];
 // Filtro de contato: nunca chamei, chamei sem contato, já tive contato (atendeu, conversando ou me chamou).
-const contatoGrupo = x => contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu') ? 'com' : evs(x).some(e => ligOk(e) || e.tipo === 'whats') || x.wa_enviado || x.contato === 'sem_resposta' ? 'sem' : evs(x).some(e => e.tipo === 'ligacao' && e.bloq) ? 'bloq' : 'nunca';
-const CT_GRUPOS = [['nunca', 'Nunca chamei'], ['bloq', 'Só linha bloqueada'], ['sem', 'Chamei, sem contato'], ['com', 'Já tive contato'], ['hoje', 'Contato hoje']];
+// Ligação do discador que ninguém atendeu fica em "Só o discador ligou": não conta como contato seu.
+const contatoGrupo = x => contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu') ? 'com' : evs(x).some(e => (ligOk(e) && e.via !== 'discador') || e.tipo === 'whats') || x.wa_enviado || x.contato === 'sem_resposta' ? 'sem' : evs(x).some(e => ligOk(e)) ? 'disc' : evs(x).some(e => e.tipo === 'ligacao' && e.bloq) ? 'bloq' : 'nunca';
+const CT_GRUPOS = [['nunca', 'Nunca chamei'], ['bloq', 'Só linha bloqueada'], ['disc', 'Só o discador ligou'], ['sem', 'Chamei, sem contato'], ['com', 'Já tive contato'], ['hoje', 'Contato hoje']];
 // Filtro de contato: o mesmo em todas as abas, com a mesma escolha valendo ao trocar de aba.
 let ctF = ''; try { ctF = localStorage.getItem('crm_ctF') || '' } catch (_) { }
 const noCt = (x, k) => !k || (k === 'hoje' ? !!contatoHoje(x) : contatoGrupo(x) === k);
