@@ -96,7 +96,7 @@ function render() {
   // Bolinha sem número em Assina Aí e Tráfego pago: há lead que chegou nos últimos 3 dias e ainda não foi chamado (mesma regra do destaque).
   const recente = x => ativo(x) && contatoDe(x) === 'formulario' && chegouDate(x) && minsAgo(chegouDate(x)) <= 4320;
   [['nAss', x => x.origem === 'Assina Aí'], ['nNos', x => x.origem === ownO()]].forEach(([i, f]) => { const n = Object.values(L).filter(x => f(x) && recente(x)).length; $(i).textContent = ''; $(i).classList.toggle('dot', n > 0); $(i).title = n ? 'Tem lead novo sem contato' : ''; $(i).setAttribute('aria-label', n ? 'Tem lead novo' : '') });
-  ({ dia: diaADia, nossos, assina, leads, funil, bolsao, discador, relatorios, simulador, tabelas, mensagens, materiais, admin })[view]?.();
+  ({ dia: diaADia, nossos, assina, leadzao, leads, funil, bolsao, discador, relatorios, simulador, tabelas, mensagens, materiais, admin })[view]?.();
   if (openId && !document.activeElement?.closest?.('#dr')) drawer();
 }
 function route() {
@@ -282,7 +282,7 @@ const TH_LEADS = (extra = '') => `<thead><tr><th></th><th>Nome</th><th>Contato</
 const ultWhats = x => evs(x).filter(e => e.tipo === 'whats').sort((p, q) => String(q.t).localeCompare(String(p.t)))[0];
 function linhaLead(x, o = {}) {
   const w = ultWhats(x), sub = o.sub ? o.sub(x) : '';
-  return `<tr class="rw${contatoHoje(x) ? ' hj' : ''}" data-id="${esc(x.id)}"${o.feito ? ' style="opacity:.55"' : ''}><td><button class="star ${x.favorito ? 'on' : ''}" data-fav="${esc(x.id)}" aria-label="Favorito">★</button></td><td><b>${esc(x.nome || 'Sem nome')}</b>${fromC2S(x) ? '<span class="tag c">C2S</span>' : ''}${(x.etiquetas || []).map(t => `<span class="tag ${t === 'Quente' ? 'c' : ''}">${esc(t)}</span>`).join('')}${sub ? `<div class="note">${sub}</div>` : ''}</td><td><span class="tag ${['nunca', 'bloq'].includes(contatoGrupo(x)) ? 'c' : ''}">${(CT_GRUPOS.find(g => g[0] === contatoGrupo(x)) || ['', ''])[1]}</span></td><td>${esc(x.telefone || '')}${x.email ? `<div class="note">${esc(x.email)}</div>` : ''}</td><td>${brl(x.valor)}</td><td>${esc(x.parcela_ok || x.entrada || '')}</td><td>${esc(x.objetivo || x.interesse || '')}</td><td>${esc(x.cidade || '')}</td><td>${x.chegou ? fmtT(chegouDate(x)) : ''}${x.lote ? `<div class="note">lote ${esc(x.lote)}</div>` : ''}</td><td>${esc(x.etapa)}${x.etapa === 'Arquivado' && x.motivo ? ' · ' + esc(x.motivo) : ''}${x.retorno ? `<div class="note">retorno ${x.retorno < hoje() ? brDate(x.retorno).slice(0, 5) + ' atrasado' : x.retorno === hoje() ? 'hoje' : brDate(x.retorno).slice(0, 5)}</div>` : ''}</td><td>${nLig(x)}/${cfg.meta || 6}${ligHoje(x) ? '<div class="note">ligou hoje</div>' : ''}</td><td>${w ? `Sim<div class="note">${quando(w.t)}</div>` : x.wa_enviado ? 'Sim' : '<span class="note">Não</span>'}</td>${o.extra ? o.extra(x) : ''}</tr>`;
+  return `<tr class="rw${contatoHoje(x) ? ' hj' : ''}" data-id="${esc(x.id)}"${o.feito ? ' style="opacity:.55"' : ''}><td><button class="star ${x.favorito ? 'on' : ''}" data-fav="${esc(x.id)}" aria-label="Favorito">★</button></td><td><b>${esc(x.nome || 'Sem nome')}</b>${fromC2S(x) ? '<span class="tag c">C2S</span>' : ''}${(x.etiquetas || []).map(t => `<span class="tag ${t === 'Quente' ? 'c' : ''}">${esc(t)}</span>`).join('')}${sub ? `<div class="note">${sub}</div>` : ''}</td><td><span class="tag ${['nunca', 'bloq'].includes(contatoGrupo(x)) ? 'c' : ''}">${(CT_GRUPOS.find(g => g[0] === contatoGrupo(x)) || ['', ''])[1]}</span></td><td>${esc(x.telefone || '')}${x.email ? `<div class="note">${esc(x.email)}</div>` : ''}</td><td>${brl(x.valor)}</td><td>${esc(x.parcela_ok || x.entrada || '')}</td><td>${esc(x.objetivo || x.interesse || '')}</td><td>${esc(x.cidade || x.uf || '')}</td><td>${x.chegou ? fmtT(chegouDate(x)) : ''}${x.lote ? `<div class="note">lote ${esc(x.lote)}</div>` : ''}</td><td>${esc(x.etapa)}${x.etapa === 'Arquivado' && x.motivo ? ' · ' + esc(x.motivo) : ''}${x.retorno ? `<div class="note">retorno ${x.retorno < hoje() ? brDate(x.retorno).slice(0, 5) + ' atrasado' : x.retorno === hoje() ? 'hoje' : brDate(x.retorno).slice(0, 5)}</div>` : ''}</td><td>${nLig(x)}/${cfg.meta || 6}${ligHoje(x) ? '<div class="note">ligou hoje</div>' : ''}</td><td>${w ? `Sim<div class="note">${quando(w.t)}</div>` : x.wa_enviado ? 'Sim' : '<span class="note">Não</span>'}</td>${o.extra ? o.extra(x) : ''}</tr>`;
 }
 const tabLeads = (l, vazio, o = {}) => `<div class="tbl scroll"><table class="stack">${TH_LEADS(o.extraTh || '')}<tbody>${l.map(x => linhaLead(x, o)).join('') || `<tr><td colspan="${12 + (o.extraTh ? 1 : 0)}">${vazio}</td></tr>`}</tbody></table></div>`;
 // Linha bloqueada no discador: texto pronto da primeira mensagem (aparece na ficha como sugerida).
@@ -403,6 +403,20 @@ function assina() {
     ${filtroContato(it)}` +
     (rec.length ? `<div class="box" style="border:2px solid var(--hl);margin-bottom:18px"><h3>Recentes sem contato · ${rec.length}</h3><p class="note" style="margin:-4px 0 12px">Chegaram nos últimos 3 dias e ninguém chamou ainda.</p>${tabela(rec, '')}</div><h3 style="margin:0 0 10px">Os outros · ${resto.length}</h3>` : '') +
     tabela(resto, ctF || filaLote || filaC2S ? 'Nenhum lead com esses filtros.' : 'Nenhum lead do Assina Aí ainda.');
+}
+// ===== Leadzão: leads comprados no Leadzão, mesmo padrão do Assina Aí =====
+let lzLote = '', lzArq = false;
+function leadzao() {
+  const all = vis().filter(x => x.origem === 'Leadzão'), lk = l => { const [d, m] = String(l).split('/').map(Number); return (m || 0) * 100 + (d || 0) };
+  const lotes = [...new Set(all.map(x => x.lote).filter(Boolean))].sort((p, q) => lk(q) - lk(p));
+  const it = all.filter(x => (!lzLote || x.lote === lzLote) && (lzArq || ativo(x))).sort((p, q) => realVal(q) - realVal(p));
+  const semC = all.filter(x => ativo(x) && contatoGrupo(x) === 'nunca').length;
+  const neg = all.filter(x => ['Negociação', 'Fechado'].includes(x.etapa)).length;
+  $('v-leadzao').innerHTML = head('Leadzão', 'Leads do Leadzão, em ordem de crédito, do maior para o menor. Clique na linha para abrir a ficha.', novoBtn) +
+    `<div class="kpis"><div class="kpi"><b>${all.length}</b><span>leads do Leadzão</span></div><div class="kpi ${semC ? 'hot' : ''}"><b>${semC}</b><span>ainda sem contato</span></div><div class="kpi"><b>${all.filter(x => ligHoje(x)).length}</b><span>ligados hoje</span></div><div class="kpi"><b>${all.filter(x => evs(x).some(e => e.tipo === 'atendeu')).length}</b><span>atenderam</span></div><div class="kpi"><b>${neg}</b><span>negociação ou fechado</span></div></div>
+    <div class="bar" style="align-items:center"><select id="lzLote" style="width:auto"><option value="">Todos os lotes</option>${lotes.map(l => `<option value="${esc(l)}" ${lzLote === l ? 'selected' : ''}>Lote ${esc(l)}</option>`).join('')}</select><label class="note row" style="gap:6px"><input type="checkbox" id="lzArq" style="width:auto" ${lzArq ? 'checked' : ''}>Mostrar arquivados</label></div>
+    ${filtroContato(it)}` +
+    tabLeads(it.filter(passaCt), ctF || lzLote ? 'Nenhum lead com esses filtros.' : 'Nenhum lead do Leadzão ainda.');
 }
 function nossos() {
   const o = cfg.origemPropria || 'Nosso anúncio', all = vis().filter(x => x.origem === o).sort((p, q) => (chegouDate(q) || 0) - (chegouDate(p) || 0));
@@ -747,6 +761,8 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (['lo', 'lc', 'lr', 'll'].includes(t.id)) leads();
   if (t.id === 'dfDe' || t.id === 'dfAte') { diaF[t.id === 'dfDe' ? 'de' : 'ate'] = t.value; saveDiaF(); diaADia(); return }
+  if (t.id === 'lzLote') { lzLote = t.value; leadzao(); return }
+  if (t.id === 'lzArq') { lzArq = t.checked; leadzao(); return }
   if (t.id === 'aLote') { filaLote = t.value; assina(); return }
   if (t.id === 'aArq') { filaArq = t.checked; assina(); return }
   if (t.id === 'aC2S') { filaC2S = t.checked; assina(); return }
