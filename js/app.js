@@ -434,17 +434,18 @@ function leadzao() {
     ${filtroContato(it, `<select id="lzLote" style="width:auto"><option value="">Todos os lotes</option>${lotes.map(l => `<option value="${esc(l)}" ${lzLote === l ? 'selected' : ''}>Lote ${esc(l)}</option>`).join('')}</select><label class="note row" style="gap:6px"><input type="checkbox" id="lzArq" style="width:auto" ${lzArq ? 'checked' : ''}>Mostrar arquivados</label>`)}` +
     tabLeads(it.filter(passaCt), ctF || lzLote ? 'Nenhum lead com esses filtros.' : 'Nenhum lead do Leadzão ainda.');
 }
+let nosArq = false, discArq = false;
 function nossos() {
   const o = cfg.origemPropria || 'Nosso anúncio', all = vis().filter(x => x.origem === o).sort((p, q) => (chegouDate(q) || 0) - (chegouDate(p) || 0));
   const semC = all.filter(x => ativo(x) && contatoGrupo(x) === 'nunca'), at = all.filter(x => evs(x).some(e => e.tipo === 'atendeu')), neg = all.filter(x => ['Negociação', 'Fechado'].includes(x.etapa));
   const fr = all.map(x => { const f = firstInt(x), c = chegouDate(x); return f && c ? (f - c) / 60000 : null }).filter(v => v != null);
   const obj = {}; all.forEach(x => { if (x.objetivo) obj[x.objetivo] = (obj[x.objetivo] || 0) + 1 });
   const cid = {}; all.forEach(x => { if (x.cidade) cid[x.cidade] = (cid[x.cidade] || 0) + 1 });
-  const ci = custoInfo(null), lista = all.filter(passaCt);
+  const ci = custoInfo(null), base = all.filter(x => nosArq || ativo(x)), lista = base.filter(passaCt); // arquivados só com a caixa marcada
   $('v-nossos').innerHTML = head('Tráfego pago', `Os cadastros da nossa campanha no Meta, separados dos outros. Baixe os cadastros do formulário no Meta em CSV e importe aqui: o CRM não puxa sozinho do Meta. Origem: ${esc(o)} (muda em Administração).`, '<button class="l" data-import>Importar cadastros do Meta</button><button class="p" data-novo="own">Novo lead</button>') +
     `<div class="kpis"><div class="kpi"><b>${all.length}</b><span>leads recebidos</span></div><div class="kpi ${semC.length ? 'hot' : ''}"><b>${semC.length}</b><span>ainda sem contato</span></div><div class="kpi"><b>${at.length}</b><span>atenderam</span></div><div class="kpi"><b>${neg.length}</b><span>negociação ou fechado</span></div><div class="kpi"><b>${brl2(ci.g)}</b><span>gasto anotado na campanha</span></div><div class="kpi"><b>${ci.cpl == null ? '—' : brl2(ci.cpl)}</b><span>custo por lead</span></div></div>
-    ${filtroContato(all)}
-    ${tabLeads(lista, ctF ? 'Nenhum lead com esse contato.' : 'Nenhum lead do tráfego pago ainda.')}
+    ${filtroContato(base, `<label class="note row" style="gap:6px"><input type="checkbox" id="nosArq" style="width:auto" ${nosArq ? 'checked' : ''}>Mostrar arquivados</label>`)}
+    ${tabLeads(lista, ctF || perF.de || perF.ate ? 'Nenhum lead com esses filtros.' : 'Nenhum lead do tráfego pago ainda.')}
     <div class="cards" style="margin-top:16px"><div class="box"><h3>Objetivos</h3>${hbars(Object.entries(obj).sort((p, q) => q[1] - p[1]))}</div><div class="box"><h3>Cidades</h3>${hbars(Object.entries(cid).sort((p, q) => q[1] - p[1]))}</div>${gastoBox()}</div>`;
 }
 
@@ -511,7 +512,7 @@ function discador() {
   const resDe = resDisc;
   const RES = { atendeu: 'Atendeu', bloq: 'Linha bloqueada', nao: 'Não atendeu' };
   const ultLig = x => evs(x).filter(e => e.tipo === 'ligacao').sort((p, q) => String(q.t).localeCompare(String(p.t)))[0];
-  const base = leadsCh.slice().sort((p, q) => String((ultLig(q) || {}).t || '').localeCompare(String((ultLig(p) || {}).t || '')));
+  const base = leadsCh.filter(x => discArq || ativo(x)).sort((p, q) => String((ultLig(q) || {}).t || '').localeCompare(String((ultLig(p) || {}).t || '')));
   const chips = [['', 'Todos', () => true], ['atendeu', 'Atendeu', x => resDe(x) === 'atendeu'], ['bloq', 'Linha bloqueada', x => resDe(x) === 'bloq'], ['nao', 'Não atendeu', x => resDe(x) === 'nao'], ['semmsg', 'Sem mensagem', x => !temWhats(x) && ativo(x)]];
   const baseR = base.filter((chips.find(c => c[0] === discF) || chips[0])[2]), tab = baseR.filter(passaCt);
   const falta = tab.filter(x => !contatoHoje(x)), feitosH = tab.filter(x => contatoHoje(x)).sort((p, q) => porT(contatoHoje(p), contatoHoje(q)));
@@ -524,7 +525,7 @@ function discador() {
     <div class="cards"><div class="box"><h3>Por dia</h3><div class="tbl scroll"><table class="dtab"><thead><tr><th>Dia</th><th class="num">Chamados</th><th class="num">Ligações</th><th class="num">Atenderam</th><th class="num">Taxa</th></tr></thead><tbody>${linhasDia || '<tr><td colspan="5">Nenhuma ligação no período.</td></tr>'}</tbody></table></div></div>
      <div class="box"><h3>O que aconteceu com quem foi chamado</h3>${hbars(res)}<h3 style="margin-top:18px">Por origem</h3><div class="tbl scroll"><table class="dtab"><thead><tr><th>Origem</th><th class="num">Chamados</th><th class="num">Atenderam</th><th class="num">Taxa</th><th class="num">Conversa</th></tr></thead><tbody>${Object.entries(og).sort((p, q) => q[1].ch - p[1].ch).map(([g, v]) => `<tr><td>${esc(g)}</td><td class="num">${v.ch}</td><td class="num">${v.at}</td><td class="num">${barra(v.at, v.ch)}</td><td class="num">${v.cv}</td></tr>`).join('') || '<tr><td colspan="5">Sem dados.</td></tr>'}</tbody></table></div></div></div>
     <div class="box" style="margin-top:16px"><h3>Leads chamados <span class="note">· ${base.length}</span></h3><p class="note" style="margin:0 0 8px">Clique na linha para abrir a ficha, com a mensagem sugerida e o botão do WhatsApp.${lista.length ? ' Para a linha bloqueada, mande uma a cada 2 minutos e pare se alguém reclamar ou o WhatsApp avisar.' : ''}</p>
-    ${filtroContato(baseR, `<div class="ctf"><span class="cfl">Discador</span><div class="ctl">${chips.map(([k2, l, fn]) => `<button data-discf="${k2}" class="ctb ${discF === k2 ? 'on' : ''}">${l}<i>${base.filter(fn).length}</i></button>`).join('')}</div></div>`)}
+    ${filtroContato(baseR, `<div class="ctf"><span class="cfl">Discador</span><div class="ctl">${chips.map(([k2, l, fn]) => `<button data-discf="${k2}" class="ctb ${discF === k2 ? 'on' : ''}">${l}<i>${base.filter(fn).length}</i></button>`).join('')}</div></div><label class="note row" style="gap:6px"><input type="checkbox" id="discArq" style="width:auto" ${discArq ? 'checked' : ''}>Mostrar arquivados</label>`)}
     <h3 style="margin:10px 0 6px">Falta contato hoje <span class="note">· ${falta.length}</span></h3>
     ${tabLeads(falta, 'Você já teve contato hoje com todos desta lista.', { sub: subD })}
     ${feitosH.length ? `<h3 style="margin:18px 0 6px">Já tive contato hoje <span class="note">· ${feitosH.length} · atendeu, WhatsApp ou contato marcado hoje</span></h3>${tabLeads(feitosH, '', { sub: subD })}` : ''}
@@ -781,6 +782,8 @@ document.addEventListener('change', e => {
   if (t.dataset && t.dataset.perin) { perF[t.dataset.perin] = t.value; savePer(); render(); return }
   if (t.id === 'lzLote') { lzLote = t.value; leadzao(); return }
   if (t.id === 'lzArq') { lzArq = t.checked; leadzao(); return }
+  if (t.id === 'nosArq') { nosArq = t.checked; nossos(); return }
+  if (t.id === 'discArq') { discArq = t.checked; discador(); return }
   if (t.id === 'aLote') { filaLote = t.value; assina(); return }
   if (t.id === 'aArq') { filaArq = t.checked; assina(); return }
   if (t.id === 'aC2S') { filaC2S = t.checked; assina(); return }
