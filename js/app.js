@@ -310,8 +310,17 @@ const paraReativar = x => { if (!ativo(x)) return null; const v = viuEv(x); if (
 // Filtro de contato: o mesmo em todas as abas, com a mesma escolha valendo ao trocar de aba.
 let ctF = ''; try { ctF = localStorage.getItem('crm_ctF') || '' } catch (_) { }
 const noCt = (x, k) => !k || (k === 'hoje' ? !!contatoHoje(x) : k === 'reat' ? !!paraReativar(x) : contatoGrupo(x) === k);
-const passaCt = x => noCt(x, ctF);
-const filtroContato = l => `<div class="chipf ctf"><span class="cfl">Contato</span><button data-ctf="" class="${!ctF ? 'on' : ''}">Todos · ${l.length}</button>${CT_GRUPOS.map(([k, lab]) => `<button data-ctf="${k}" class="${ctF === k ? 'on' : ''}">${lab} · ${l.filter(x => noCt(x, k)).length}</button>`).join('')}</div>`;
+// Período: data em que o lead chegou no CRM. Vale em todas as abas, junto com o filtro de contato.
+let perF = { de: '', ate: '' }; try { perF = { ...perF, ...JSON.parse(localStorage.getItem('crm_perF') || '{}') } } catch (_) { }
+const savePer = () => { try { localStorage.setItem('crm_perF', JSON.stringify(perF)) } catch (_) { } };
+const noPer = x => { if (!perF.de && !perF.ate) return true; const c = chegouDay(x); return !!c && (!perF.de || c >= perF.de) && (!perF.ate || c <= perF.ate) };
+const passaCt = x => noCt(x, ctF) && noPer(x);
+const perRow = () => { const d = n => { const t = new Date(); t.setDate(t.getDate() - n); return ymd(t) }; const at = (de, ate) => perF.de === de && perF.ate === ate ? ' on' : '';
+  return `<div class="fper"><span class="cfl">Chegou</span><label class="pin">de<input type="date" data-perin="de" aria-label="Chegou a partir de" value="${esc(perF.de)}"></label><label class="pin">até<input type="date" data-perin="ate" aria-label="Chegou até" value="${esc(perF.ate)}"></label><span class="pq"><button class="lnk${at(hoje(), hoje())}" data-per="0">Hoje</button><button class="lnk${at(d(1), d(1))}" data-per="1">Ontem</button><button class="lnk${at(d(6), hoje())}" data-per="7">7 dias</button><button class="lnk${at(d(29), hoje())}" data-per="30">30 dias</button>${perF.de || perF.ate ? '<button class="lnk" data-perclr>Todo o período</button>' : ''}</span></div>` };
+const ctBtn = (k, lab, n) => `<button data-ctf="${k}" class="ctb ${ctF === k ? 'on' : ''}" aria-pressed="${ctF === k}">${lab}<i>${n}</i></button>`;
+const ctRow = l0 => { const l = l0.filter(noPer); return `<div class="ctf"><span class="cfl">Contato</span><div class="ctl" role="group" aria-label="Situação do contato">${ctBtn('', 'Todos', l.length)}${CT_GRUPOS.filter(([k]) => !['hoje', 'reat'].includes(k)).map(([k, lab]) => ctBtn(k, lab, l.filter(x => noCt(x, k)).length)).join('')}</div><div class="ctl" role="group" aria-label="Atalhos">${CT_GRUPOS.filter(([k]) => ['hoje', 'reat'].includes(k)).map(([k, lab]) => ctBtn(k, lab, l.filter(x => noCt(x, k)).length)).join('')}</div></div>` };
+// Quadro de filtros padrão: controles da aba (se houver), período e contato.
+const filtroContato = (l, extra = '') => `<div class="fpanel">${extra ? `<div class="fext">${extra}</div>` : ''}${perRow()}${ctRow(l)}</div>`;
 const atendeuDepoisBloq = x => { const b = evs(x).filter(e => e.tipo === 'ligacao' && e.bloq).map(e => String(e.t)).sort()[0], a = ultAt(x); return !!(a && (!b || String(a.t) >= b)) };
 function msgBloq(x) {
   const B = DISC.bloqueados || {}, tx = B.textos || {}, o = bloqDe(x); if (!o || atendeuDepoisBloq(x) || evs(x).some(e => e.tipo === 'whats' && e.v === 'bloq')) return ''; const t = tx[o.grupo]; if (!t) return '';
@@ -326,20 +335,16 @@ const saveDiaF = () => { try { localStorage.setItem('crm_diaF', JSON.stringify({
 const ETF = ['Novo', 'Tentando contato', 'Em atendimento', 'Proposta enviada', 'Negociação'];
 function passaDiaF(x) {
   const c = chegouDay(x);
-  if (diaF.de && (!c || c < diaF.de)) return false;
-  if (diaF.ate && (!c || c > diaF.ate)) return false;
   if (diaF.orig.length && !diaF.orig.includes(x.origem || 'Sem origem')) return false;
   if (diaF.et.length && !diaF.et.includes(x.etapa)) return false;
   return true;
 }
 function filtroDia() {
-  const n = (diaF.de || diaF.ate ? 1 : 0) + (diaF.orig.length ? 1 : 0) + (diaF.et.length ? 1 : 0);
+  const n = (diaF.orig.length ? 1 : 0) + (diaF.et.length ? 1 : 0); // a data agora fica no quadro de filtros (Chegou de/até)
   const origs = [...new Set([...cfg.origens, ...Object.values(L).map(x => x.origem || 'Sem origem')])];
   const chip = (k, v) => `<button data-df="${k}" data-v="${esc(v)}" class="${diaF[k].includes(v) ? 'on' : ''}">${esc(v)}</button>`;
   return `<div class="row" style="margin-bottom:12px"><button class="${n ? 'gr' : 'l'}" data-dfopen>Filtrar${n ? ' · ' + n + ' ativo' + (n > 1 ? 's' : '') : ''}</button>${n ? '<button data-dfclear>Limpar filtros</button>' : ''}</div>
   ${diaF.open ? `<div class="box f1" style="margin-bottom:14px">
-   <div><b>Data em que o lead chegou</b><div class="f2" style="margin-top:6px"><label>De<input type="date" id="dfDe" value="${esc(diaF.de)}"></label><label>Até<input type="date" id="dfAte" value="${esc(diaF.ate)}"></label></div>
-    <div class="chipf" style="margin:8px 0 0"><button data-dfper="0">Hoje</button><button data-dfper="1">Ontem</button><button data-dfper="7">Últimos 7 dias</button><button data-dfper="30">Últimos 30 dias</button></div></div>
    <div><b>Plataforma</b><div class="chipf" style="margin-top:6px">${origs.map(o => chip('orig', o)).join('')}</div></div>
    <div><b>Situação</b><div class="chipf" style="margin-top:6px">${ETF.map(e => chip('et', e)).join('')}</div></div>
    <div class="row"><button class="p" data-dfopen>Ver resultado</button><button data-dfclear>Limpar filtros</button></div></div>` : ''}`;
@@ -373,7 +378,7 @@ function diaADia() {
   $('v-dia').innerHTML = head('Dia a dia', `${ver() ? 'Fila de ' + esc(ver()) : 'Fila da equipe'} · meta de ${m} ligações por lead`, novoBtn) +
     `<div class="kpis dkpi"><div class="kpi"><span>Para ligar hoje</span><b>${paraLigar}</b></div><div class="kpi ${g[0][2].length ? 'hot' : ''}"><span>Retornos de hoje</span><b>${g[0][2].length}</b></div><div class="kpi"><span>Feitos hoje</span><b>${feitos.length}</b><span>${ligs} ${ligs === 1 ? 'ligação' : 'ligações'}</span></div>
      <div class="kpi dstart">${fila.length ? `<button class="p" data-comecar>Começar a ligar</button><span>Abre o primeiro da fila. Na ficha, use Próximo.</span>` : '<span>Nada na fila agora.</span>'}</div></div>` +
-    filtroDia() + filtroContato(a0) + (g.map(([t, sub, it], gi) => sec(t, sub, it, gi, false)).join('') + sec('Feitos hoje', 'Já teve ligação, WhatsApp ou atendimento hoje.', feitos, 99, true) || (diaF.de || diaF.ate || diaF.orig.length || diaF.et.length || ctF ? '<p class="note">Nenhum lead com esses filtros.</p>' : '<p class="note">Fila vazia por hoje.</p>'));
+    filtroDia() + filtroContato(a0) + (g.map(([t, sub, it], gi) => sec(t, sub, it, gi, false)).join('') + sec('Feitos hoje', 'Já teve ligação, WhatsApp ou atendimento hoje.', feitos, 99, true) || (diaF.orig.length || diaF.et.length || ctF || perF.de || perF.ate ? '<p class="note">Nenhum lead com esses filtros.</p>' : '<p class="note">Fila vazia por hoje.</p>'));
 }
 
 let filaLote = '', filaArq = false, filaC2S = false;
@@ -402,8 +407,7 @@ function assina() {
   const tabela = (l, vazio) => tabLeads(l, vazio);
   $('v-assina').innerHTML = head('Assina Aí', 'Leads antigos para reativar, em ordem de crédito, do maior para o menor. Clique na linha para abrir a ficha.', novoBtn) +
     `<div class="kpis"><div class="kpi"><b>${all.length}</b><span>leads do Assina Aí</span></div><div class="kpi ${semC ? 'hot' : ''}"><b>${semC}</b><span>ainda sem contato</span></div><div class="kpi"><b>${all.filter(x => ligHoje(x)).length}</b><span>ligados hoje</span></div><div class="kpi"><b>${all.filter(x => evs(x).some(e => e.tipo === 'atendeu')).length}</b><span>atenderam</span></div><div class="kpi"><b>${neg}</b><span>negociação ou fechado</span></div></div>
-    <div class="bar" style="align-items:center"><select id="aLote" style="width:auto"><option value="">Todos os lotes</option>${lotes.map(l => `<option value="${esc(l)}" ${filaLote === l ? 'selected' : ''}>Lote ${esc(l)}</option>`).join('')}</select><label class="note row" style="gap:6px"><input type="checkbox" id="aArq" style="width:auto" ${filaArq ? 'checked' : ''}>Mostrar arquivados</label><label class="note row" style="gap:6px"><input type="checkbox" id="aC2S" style="width:auto" ${filaC2S ? 'checked' : ''}>Só os que também estão no C2S</label></div>
-    ${filtroContato(it)}` +
+    ${filtroContato(it, `<select id="aLote" style="width:auto"><option value="">Todos os lotes</option>${lotes.map(l => `<option value="${esc(l)}" ${filaLote === l ? 'selected' : ''}>Lote ${esc(l)}</option>`).join('')}</select><label class="note row" style="gap:6px"><input type="checkbox" id="aArq" style="width:auto" ${filaArq ? 'checked' : ''}>Mostrar arquivados</label><label class="note row" style="gap:6px"><input type="checkbox" id="aC2S" style="width:auto" ${filaC2S ? 'checked' : ''}>Só os que também estão no C2S</label>`)}` +
     (rec.length ? `<div class="box" style="border:2px solid var(--hl);margin-bottom:18px"><h3>Recentes sem contato · ${rec.length}</h3><p class="note" style="margin:-4px 0 12px">Chegaram nos últimos 3 dias e ninguém chamou ainda.</p>${tabela(rec, '')}</div><h3 style="margin:0 0 10px">Os outros · ${resto.length}</h3>` : '') +
     tabela(resto, ctF || filaLote || filaC2S ? 'Nenhum lead com esses filtros.' : 'Nenhum lead do Assina Aí ainda.');
 }
@@ -417,8 +421,7 @@ function leadzao() {
   const neg = all.filter(x => ['Negociação', 'Fechado'].includes(x.etapa)).length;
   $('v-leadzao').innerHTML = head('Leadzão', 'Leads do Leadzão, em ordem de crédito, do maior para o menor. Clique na linha para abrir a ficha.', novoBtn) +
     `<div class="kpis"><div class="kpi"><b>${all.length}</b><span>leads do Leadzão</span></div><div class="kpi ${semC ? 'hot' : ''}"><b>${semC}</b><span>ainda sem contato</span></div><div class="kpi"><b>${all.filter(x => ligHoje(x)).length}</b><span>ligados hoje</span></div><div class="kpi"><b>${all.filter(x => evs(x).some(e => e.tipo === 'atendeu')).length}</b><span>atenderam</span></div><div class="kpi"><b>${neg}</b><span>negociação ou fechado</span></div></div>
-    <div class="bar" style="align-items:center"><select id="lzLote" style="width:auto"><option value="">Todos os lotes</option>${lotes.map(l => `<option value="${esc(l)}" ${lzLote === l ? 'selected' : ''}>Lote ${esc(l)}</option>`).join('')}</select><label class="note row" style="gap:6px"><input type="checkbox" id="lzArq" style="width:auto" ${lzArq ? 'checked' : ''}>Mostrar arquivados</label></div>
-    ${filtroContato(it)}` +
+    ${filtroContato(it, `<select id="lzLote" style="width:auto"><option value="">Todos os lotes</option>${lotes.map(l => `<option value="${esc(l)}" ${lzLote === l ? 'selected' : ''}>Lote ${esc(l)}</option>`).join('')}</select><label class="note row" style="gap:6px"><input type="checkbox" id="lzArq" style="width:auto" ${lzArq ? 'checked' : ''}>Mostrar arquivados</label>`)}` +
     tabLeads(it.filter(passaCt), ctF || lzLote ? 'Nenhum lead com esses filtros.' : 'Nenhum lead do Leadzão ainda.');
 }
 function nossos() {
@@ -452,7 +455,7 @@ function leads() {
   const passa = x => (!prev.c || x.etapa === prev.c) && (!prev.o || x.origem === prev.o) && (!prev.r || (prev.r === '-' ? !x.responsavel : x.responsavel === prev.r)) && (!prev.l || x.lote === prev.l) && passaCt(x) && (!q || (x.nome || '').toLowerCase().includes(q) || (qd && ((x.wa || '') + (x.telefone || '').replace(/\D/g, '')).includes(qd)));
   const passaSemCt = x => (!prev.c || x.etapa === prev.c) && (!prev.o || x.origem === prev.o) && (!prev.r || (prev.r === '-' ? !x.responsavel : x.responsavel === prev.r)) && (!prev.l || x.lote === prev.l) && (!q || (x.nome || '').toLowerCase().includes(q) || (qd && ((x.wa || '') + (x.telefone || '').replace(/\D/g, '')).includes(qd)));
   const tLast = x => { const d = lastEv(x); return d ? d.getTime() || 0 : 0 }; const it = todos.filter(f).filter(passa).sort((p, q2) => tLast(q2) - tLast(p));
-  const sig = JSON.stringify([leadTab, prev, ctF]); if (sig !== leadSig) { leadSig = sig; leadPag = 100 }
+  const sig = JSON.stringify([leadTab, prev, ctF, perF]); if (sig !== leadSig) { leadSig = sig; leadPag = 100 }
   const lotes = [...new Set(todos.map(x => x.lote).filter(Boolean))].sort((p, q2) => { const k = l => { const [dd, mm] = String(l).split('/').map(Number); return (mm || 0) * 100 + (dd || 0) }; return k(q2) - k(p) });
   const origs = [...new Set([...cfg.origens, ...todos.map(x => x.origem).filter(Boolean)])];
   const opt = (v, cur, lab) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(lab ?? v)}</option>`;
@@ -460,9 +463,9 @@ function leads() {
   const subU = x => { const u = ultAcao(x); return u ? 'Última ação: ' + esc(acaoTxt(u)) + ' · ' + quando(u.t) + (u.por ? ' · ' + esc(u.por) : '') : 'Nenhuma ação ainda' };
   $('v-leads').innerHTML = head('Leads', 'A base inteira. Busque, filtre e abra a ficha.', `<button data-copylist>Copiar lista</button>${novoBtn}`) +
     `<div class="tabs">${tabs.map(([k, lab, fn]) => `<button data-ltab="${k}" class="${k === leadTab ? 'on' : ''}">${lab} <span class="note">${todos.filter(fn).length}</span></button>`).join('')}</div>
-    <div class="bar"><input id="lq" placeholder="Buscar nome ou telefone" value="${esc(prev.q)}">${etapas.length ? `<select id="lc"><option value="">Todas as etapas</option>${etapas.map(e => opt(e, prev.c)).join('')}</select>` : '<input type="hidden" id="lc" value="">'}<select id="lo"><option value="">Todas as origens</option>${origs.map(o => opt(o, prev.o)).join('')}</select><select id="lr"><option value="">Todos os consultores</option>${cfg.equipe.map(e => opt(e.n, prev.r)).join('')}${opt('-', prev.r, 'Sem consultor')}</select><select id="ll"><option value="">Todos os lotes</option>${lotes.map(l => opt(l, prev.l, 'Lote ' + l)).join('')}</select></div>
-    ${filtroContato(todos.filter(f).filter(x => passaSemCt(x)))}
-    <p class="note" style="margin:0 0 8px">${it.length} ${it.length === 1 ? 'lead' : 'leads'} · os com atividade mais recente primeiro</p>
+    <div class="fpanel"><div class="frow"><input id="lq" type="search" placeholder="Buscar nome ou telefone" value="${esc(prev.q)}">${etapas.length ? `<select id="lc"><option value="">Todas as etapas</option>${etapas.map(e => opt(e, prev.c)).join('')}</select>` : '<input type="hidden" id="lc" value="">'}<select id="lo"><option value="">Todas as origens</option>${origs.map(o => opt(o, prev.o)).join('')}</select><select id="lr"><option value="">Todos os consultores</option>${cfg.equipe.map(e => opt(e.n, prev.r)).join('')}${opt('-', prev.r, 'Sem consultor')}</select><select id="ll"><option value="">Todos os lotes</option>${lotes.map(l => opt(l, prev.l, 'Lote ' + l)).join('')}</select></div>
+    ${perRow()}${ctRow(todos.filter(f).filter(x => passaSemCt(x)))}
+    <div class="fres"><span><b>${it.length}</b> ${it.length === 1 ? 'lead' : 'leads'} · os com atividade mais recente primeiro</span>${prev.q || prev.c || prev.o || prev.l || ctF || perF.de || perF.ate || prev.r !== (ver() || '') ? '<button class="lnk" data-lclear>Limpar filtros</button>' : ''}</div></div>
     ${tabLeads(it.slice(0, leadPag), 'Nenhum lead com esses filtros.', { sub: subU })}
     ${it.length > leadPag ? `<button class="l" style="margin-top:10px" data-lpag>Ver mais ${Math.min(100, it.length - leadPag)} de ${it.length - leadPag}</button>` : ''}`;
   window.__lista = it;
@@ -511,8 +514,7 @@ function discador() {
     <div class="cards"><div class="box"><h3>Por dia</h3><div class="tbl scroll"><table class="dtab"><thead><tr><th>Dia</th><th class="num">Chamados</th><th class="num">Ligações</th><th class="num">Atenderam</th><th class="num">Taxa</th></tr></thead><tbody>${linhasDia || '<tr><td colspan="5">Nenhuma ligação no período.</td></tr>'}</tbody></table></div></div>
      <div class="box"><h3>O que aconteceu com quem foi chamado</h3>${hbars(res)}<h3 style="margin-top:18px">Por origem</h3><div class="tbl scroll"><table class="dtab"><thead><tr><th>Origem</th><th class="num">Chamados</th><th class="num">Atenderam</th><th class="num">Taxa</th><th class="num">Conversa</th></tr></thead><tbody>${Object.entries(og).sort((p, q) => q[1].ch - p[1].ch).map(([g, v]) => `<tr><td>${esc(g)}</td><td class="num">${v.ch}</td><td class="num">${v.at}</td><td class="num">${barra(v.at, v.ch)}</td><td class="num">${v.cv}</td></tr>`).join('') || '<tr><td colspan="5">Sem dados.</td></tr>'}</tbody></table></div></div></div>
     <div class="box" style="margin-top:16px"><h3>Leads chamados <span class="note">· ${base.length}</span></h3><p class="note" style="margin:0 0 8px">Clique na linha para abrir a ficha, com a mensagem sugerida e o botão do WhatsApp.${lista.length ? ' Para a linha bloqueada, mande uma a cada 2 minutos e pare se alguém reclamar ou o WhatsApp avisar.' : ''}</p>
-    <div class="chipf"><span class="cfl">Discador</span>${chips.map(([k2, l, fn]) => `<button data-discf="${k2}" class="${discF === k2 ? 'on' : ''}">${l} · ${base.filter(fn).length}</button>`).join('')}</div>
-    ${filtroContato(baseR)}
+    ${filtroContato(baseR, `<div class="ctf"><span class="cfl">Discador</span><div class="ctl">${chips.map(([k2, l, fn]) => `<button data-discf="${k2}" class="ctb ${discF === k2 ? 'on' : ''}">${l}<i>${base.filter(fn).length}</i></button>`).join('')}</div></div>`)}
     <h3 style="margin:10px 0 6px">Falta contato hoje <span class="note">· ${falta.length}</span></h3>
     ${tabLeads(falta, 'Você já teve contato hoje com todos desta lista.', { sub: subD })}
     ${feitosH.length ? `<h3 style="margin:18px 0 6px">Já tive contato hoje <span class="note">· ${feitosH.length} · atendeu, WhatsApp ou contato marcado hoje</span></h3>${tabLeads(feitosH, '', { sub: subD })}` : ''}
@@ -764,6 +766,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (['lo', 'lc', 'lr', 'll'].includes(t.id)) leads();
   if (t.id === 'dfDe' || t.id === 'dfAte') { diaF[t.id === 'dfDe' ? 'de' : 'ate'] = t.value; saveDiaF(); diaADia(); return }
+  if (t.dataset && t.dataset.perin) { perF[t.dataset.perin] = t.value; savePer(); render(); return }
   if (t.id === 'lzLote') { lzLote = t.value; leadzao(); return }
   if (t.id === 'lzArq') { lzArq = t.checked; leadzao(); return }
   if (t.id === 'aLote') { filaLote = t.value; assina(); return }
@@ -787,6 +790,9 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-df]')) { const b = t.closest('[data-df]'), k = b.dataset.df, v = b.dataset.v; diaF[k] = diaF[k].includes(v) ? diaF[k].filter(z => z !== v) : [...diaF[k], v]; saveDiaF(); diaADia(); return }
   if (t.closest('[data-dfper]')) { const n = Number(t.closest('[data-dfper]').dataset.dfper), dd = new Date(); if (n === 1) { dd.setDate(dd.getDate() - 1); diaF.de = diaF.ate = ymd(dd) } else { diaF.ate = hoje(); dd.setDate(dd.getDate() - Math.max(0, n - 1)); diaF.de = ymd(dd) } saveDiaF(); diaADia(); return }
   if (t.closest('[data-rtab]')) { relTab = t.closest('[data-rtab]').dataset.rtab; relatorios(); return }
+  if (t.closest('[data-per]')) { const n = +t.closest('[data-per]').dataset.per, d = k => { const x = new Date(); x.setDate(x.getDate() - k); return ymd(x) }; perF = n === 0 ? { de: hoje(), ate: hoje() } : n === 1 ? { de: d(1), ate: d(1) } : { de: d(n - 1), ate: hoje() }; savePer(); render(); return }
+  if (t.closest('[data-perclr]')) { perF = { de: '', ate: '' }; savePer(); render(); return }
+  if (t.closest('[data-lclear]')) { ['lq', 'lc', 'lo', 'll'].forEach(i => $(i) && ($(i).value = '')); $('lr').value = ver() || ''; ctF = ''; perF = { de: '', ate: '' }; savePer(); try { localStorage.setItem('crm_ctF', '') } catch (_) { } leads(); return }
   if (t.closest('[data-ctf]')) { ctF = t.closest('[data-ctf]').dataset.ctf; try { localStorage.setItem('crm_ctF', ctF) } catch (_) { } render(); return }
   if (t.closest('[data-nosa]')) { nosA = t.closest('[data-nosa]').dataset.nosa; assina(); return }
   if (t.closest('[data-nosf]')) { nosF = t.closest('[data-nosf]').dataset.nosf; nossos(); return }
