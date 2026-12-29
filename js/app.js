@@ -312,7 +312,10 @@ const CT_HOJE = { atendeu: 'falei com ele', whats: 'mandei WhatsApp', contato: '
 const contatoHoje = x => evs(x).filter(e => CT_HOJE[e.tipo] && evDay(e.t) === hoje()).sort(porT)[0];
 // Filtro de contato: nunca chamei, chamei sem contato, já tive contato (atendeu, conversando ou me chamou).
 // Ligação do discador que ninguém atendeu fica em "Só o discador ligou": não conta como contato seu.
-const contatoGrupo = x => contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu') ? 'com' : evs(x).some(e => (ligOk(e) && e.via !== 'discador') || e.tipo === 'whats') || x.wa_enviado || x.contato === 'sem_resposta' ? 'sem' : evs(x).some(e => ligOk(e)) ? 'disc' : evs(x).some(e => e.tipo === 'ligacao' && e.bloq) ? 'bloq' : 'nunca';
+// A marca que você escolhe na ficha (Contato: Chamei, sem resposta) vale sobre o histórico,
+// até alguém atender de novo depois dela. Antes, uma ligação atendida antiga deixava a ficha em Já tive contato.
+const marcouSemResp = x => { if (x.contato !== 'sem_resposta') return false; const m = evs(x).filter(e => e.tipo === 'contato').sort(porT)[0]; return !!m && !evs(x).some(e => e.tipo === 'atendeu' && String(e.t) > String(m.t)) };
+const contatoGrupo = x => marcouSemResp(x) ? 'sem' : contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu') ? 'com' : evs(x).some(e => (ligOk(e) && e.via !== 'discador') || e.tipo === 'whats') || x.wa_enviado || x.contato === 'sem_resposta' ? 'sem' : evs(x).some(e => ligOk(e)) ? 'disc' : evs(x).some(e => e.tipo === 'ligacao' && e.bloq) ? 'bloq' : 'nunca';
 const CT_GRUPOS = [['nunca', 'Nunca chamei'], ['bloq', 'Só linha bloqueada'], ['disc', 'Só o discador ligou'], ['sem', 'Chamei, sem contato'], ['com', 'Já tive contato'], ['hoje', 'Contato hoje'], ['reat', 'Para reativar']];
 // Para reativar: a pessoa visualizou a última mensagem e não respondeu. Marca na ficha: evento "visualizou" (ou anotação que diga que visualizou).
 const viuEv = x => evs(x).filter(e => e.tipo === 'visualizou' || (e.tipo === 'nota' && /visualizou/i.test(e.v || '') && !/n[aã]o visualizou/i.test(e.v || ''))).sort(porT)[0];
