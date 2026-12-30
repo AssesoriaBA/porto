@@ -157,9 +157,13 @@ const gastos = () => Array.isArray(cfg.anuncioGastos) ? cfg.anuncioGastos : [];
 // Situação do contato no tráfego pago. Sem marcação, vale o que o histórico mostra.
 const CONTATOS = [['conversando', 'Conversando'], ['sem_resposta', 'Chamei, sem resposta'], ['formulario', 'Só no formulário']];
 // "Formulário" gravado na ficha não vale se já houve ligação, mensagem ou atendimento.
-const contatoDe = x => (x.contato === 'me_chamou' ? 'conversando' : x.contato === 'formulario' && evs(x).some(e => ligOk(e) || e.tipo === 'whats' || e.tipo === 'atendeu') ? '' : x.contato) || (evs(x).some(e => e.tipo === 'atendeu') ? 'conversando' : evs(x).some(e => ligOk(e) || e.tipo === 'whats') ? 'sem_resposta' : 'formulario');
+const contatoHist = x => (x.contato === 'me_chamou' ? 'conversando' : x.contato === 'formulario' && evs(x).some(e => ligOk(e) || e.tipo === 'whats' || e.tipo === 'atendeu') ? '' : x.contato) || (evs(x).some(e => e.tipo === 'atendeu') ? 'conversando' : evs(x).some(e => ligOk(e) || e.tipo === 'whats') ? 'sem_resposta' : 'formulario');
+// Uma regra só de Contato (30/12): a lista, os filtros e a ficha usam contatoGrupo. contatoDe só traduz o grupo.
+const contatoDe = x => ({ com: 'conversando', sem: 'sem_resposta', disc: 'sem_resposta', bloq: 'formulario', nunca: 'formulario' })[contatoGrupo(x)];
 const contatoLbl = k => (CONTATOS.find(c => c[0] === k) || ['', ''])[1];
 let nosF = '', nosA = '';
+// Botões de Contato da ficha: os mesmos nomes dos filtros da lista.
+const MARCAS = [['formulario', 'nunca', 'Nunca chamei'], ['sem_resposta', 'sem', 'Chamei, sem contato'], ['conversando', 'com', 'Já tive contato']];
 const comSituacao = x => x.origem === ownO() || x.origem === 'Assina Aí';
 const sitLbl = (k, o) => k === 'formulario' && o === 'Assina Aí' ? 'Ainda não chamei' : contatoLbl(k);
 function custoInfo(P) { // P = dias do período; null = desde o começo. Conta a equipe toda, porque o gasto é da campanha.
@@ -309,13 +313,25 @@ function resDisc(x) {
 }
 // Contato de hoje: atendeu, WhatsApp enviado ou situação do contato mudada hoje. Linha fica verde e sai da lista do que falta.
 const CT_HOJE = { atendeu: 'falei com ele', whats: 'mandei WhatsApp', contato: 'mudei o contato' };
-const contatoHoje = x => evs(x).filter(e => CT_HOJE[e.tipo] && evDay(e.t) === hoje()).sort(porT)[0];
+const contatoHoje = x => evs(x).filter(e => CT_HOJE[e.tipo] && evDay(e.t) === hoje() && !(e.tipo === 'contato' && /n[aã]o chamei|nunca chamei|formul[aá]rio/i.test(e.v || ''))).sort(porT)[0];
 // Filtro de contato: nunca chamei, chamei sem contato, já tive contato (atendeu, conversando ou me chamou).
 // Ligação do discador que ninguém atendeu fica em "Só o discador ligou": não conta como contato seu.
-// A marca que você escolhe na ficha (Contato: Chamei, sem resposta) vale sobre o histórico,
-// até alguém atender de novo depois dela. Antes, uma ligação atendida antiga deixava a ficha em Já tive contato.
-const marcouSemResp = x => { if (x.contato !== 'sem_resposta') return false; const m = evs(x).filter(e => e.tipo === 'contato').sort(porT)[0]; return !!m && !evs(x).some(e => e.tipo === 'atendeu' && String(e.t) > String(m.t)) };
-const contatoGrupo = x => marcouSemResp(x) ? 'sem' : contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu') ? 'com' : evs(x).some(e => (ligOk(e) && e.via !== 'discador') || e.tipo === 'whats') || x.wa_enviado || x.contato === 'sem_resposta' ? 'sem' : evs(x).some(e => ligOk(e)) ? 'disc' : evs(x).some(e => e.tipo === 'ligacao' && e.bloq) ? 'bloq' : 'nunca';
+// Contato: a marca escolhida na ficha (Ainda não chamei / Chamei, sem contato / Já tive contato) vale sobre o histórico de antes dela.
+// O que acontece depois da marca soma: atendeu depois → Já tive contato; ligação ou WhatsApp depois de "Ainda não chamei" → conta de novo.
+// Sem marca, vale o histórico (ligações, WhatsApp, atendeu).
+const MARCA_GRP = { conversando: 'com', me_chamou: 'com', sem_resposta: 'sem', formulario: 'nunca' };
+const ultMarca = x => evs(x).filter(e => e.tipo === 'contato').sort(porT)[0];
+const grupoHist = x => contatoHist(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu') ? 'com' : evs(x).some(e => (ligOk(e) && e.via !== 'discador') || e.tipo === 'whats') || x.wa_enviado || x.contato === 'sem_resposta' ? 'sem' : evs(x).some(e => ligOk(e)) ? 'disc' : evs(x).some(e => e.tipo === 'ligacao' && e.bloq) ? 'bloq' : 'nunca';
+const contatoGrupo = x => {
+  const m = ultMarca(x), g = MARCA_GRP[x.contato]; if (!m || !g) return grupoHist(x);
+  const dep = evs(x).filter(e => String(e.t) > String(m.t));
+  if (dep.some(e => e.tipo === 'atendeu')) return 'com';
+  if (g !== 'nunca') return g;
+  if (dep.some(e => (ligOk(e) && e.via !== 'discador') || e.tipo === 'whats')) return 'sem';
+  if (dep.some(ligOk)) return 'disc';
+  if (dep.some(e => e.tipo === 'ligacao' && e.bloq)) return 'bloq';
+  return 'nunca';
+};
 const CT_GRUPOS = [['nunca', 'Nunca chamei'], ['bloq', 'Só linha bloqueada'], ['disc', 'Só o discador ligou'], ['sem', 'Chamei, sem contato'], ['com', 'Já tive contato'], ['hoje', 'Contato hoje'], ['reat', 'Para reativar']];
 // Para reativar: a pessoa visualizou a última mensagem e não respondeu. Marca na ficha: evento "visualizou" (ou anotação que diga que visualizou).
 const viuEv = x => evs(x).filter(e => e.tipo === 'visualizou' || (e.tipo === 'nota' && /visualizou/i.test(e.v || '') && !/n[aã]o visualizou/i.test(e.v || ''))).sort(porT)[0];
@@ -364,7 +380,7 @@ function filtroDia() {
 }
 let diaMais = new Set();
 const temWhats = x => !!x.wa_enviado || evs(x).some(e => e.tipo === 'whats');
-const conversando = x => contatoDe(x) === 'conversando' || evs(x).some(e => e.tipo === 'atendeu');
+const conversando = x => contatoDe(x) === 'conversando'; // mesma regra do filtro Já tive contato
 const semContato = x => nLig(x) === 0 && !temWhats(x) && !conversando(x) && contatoDe(x) === 'formulario';
 const FRENTE = ['Novo', 'Tentando contato'];
 const fezHoje = x => evs(x).some(e => INTER.includes(e.tipo) && !e.bloq && evDay(e.t) === hoje());
@@ -720,14 +736,14 @@ function drawer() {
   <div class="db">
    <div class="sec"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Contato · ${n}/${m} ligações</h3>${prox}</div>
     <div class="qa" style="margin-top:10px">${x.wa ? `<a class="p" href="tel:+${esc(x.wa)}" data-ligar>Ligar</a>${mb ? `<a class="wa" href="https://wa.me/${esc(x.wa)}?text=${encodeURIComponent(mb)}" target="_blank" rel="noopener" data-wasend="${esc(x.id)}" data-k="bloq">WhatsApp</a>` : `<a class="wa" href="https://wa.me/${esc(x.wa)}?text=${encodeURIComponent(window.__msgs[topo] || '')}" target="_blank" rel="noopener" data-wazap="${esc(ms[topo]?.id || '')}">WhatsApp</a>`}` : ''}<button class="l" data-act="at">Atendeu</button></div>
-    <p class="note" style="margin:8px 0 0">Ligar e WhatsApp já registram o contato.${comSituacao(x) ? ` Quem estava em ${sitLbl('formulario', x.origem)} passa para Chamei, sem resposta.` : ''}</p>
+    <p class="note" style="margin:8px 0 0">Ligar e WhatsApp já registram o contato. Quem estava em Nunca chamei passa para Chamei, sem contato.</p>
     <div class="row" style="margin-top:8px"><button data-act="lig">Registrar ligação feita por fora</button><button data-act="undo" ${n ? '' : 'disabled'}>Desfazer ligação</button></div>
     <label class="row" style="margin-top:10px"><input type="checkbox" id="cWa" style="width:auto" ${x.wa_enviado ? 'checked' : ''}> Mensagem de WhatsApp enviada</label></div>
    <div class="sec"><h3>Etapa</h3>${etapaBar(x)}
     ${x.etapa === 'Arquivado' ? `<div class="arqbox"><div><b>Arquivado</b>${x.motivo ? ' · ' + esc(x.motivo) : ' · sem motivo'}<div class="note">Para trocar o motivo, escolha outro abaixo. Para voltar ao funil, toque numa etapa acima.</div></div></div><div class="chips row" style="margin-top:8px">${cfg.motivos.map(m => `<button data-arqmot="${esc(m)}" class="${x.motivo === m ? 'on' : ''}">${esc(m)}</button>`).join('')}</div>` : `<div style="margin-top:14px"><b style="font-size:14px">Retornar em</b><div class="chips row" style="margin-top:6px">${[[1, 'Amanhã'], [2, '2 dias'], [7, '1 semana']].map(([d, l]) => `<button data-ret="${d}" class="${x.retorno === emDias(d) ? 'on' : ''}">${l}</button>`).join('')}<input type="date" data-f="retorno" value="${esc(x.retorno || '')}" style="width:auto">${x.retorno ? '<button data-ret="0">Sem retorno</button>' : ''}</div></div>
     ${arqAberto === x.id ? `<div class="arqbox"><div><b>Arquivar por qual motivo?</b><div class="note">Toque no motivo e o lead já sai da fila.</div></div><button data-arqcancel>Cancelar</button></div><div class="chips row" style="margin-top:8px">${cfg.motivos.map(m => `<button data-arqmot="${esc(m)}">${esc(m)}</button>`).join('')}</div>` : `<div class="row" style="margin-top:12px"><button class="btnarq" data-arqopen>Arquivar lead</button></div>`}`}
     <div class="f2" style="margin-top:10px">${s('responsavel', 'Consultor', ['', ...cfg.equipe.map(e => e.n)])}${s('origem', 'Origem', ['', ...cfg.origens])}</div>
-    <div class="chips row" style="margin-top:10px">${cfg.etiquetas.map(t => `<button data-eti="${esc(t)}" class="${(x.etiquetas || []).includes(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>${comSituacao(x) ? `<div class="chips row" style="margin-top:10px"><span class="note">Contato:</span>${CONTATOS.map(([k]) => `<button data-contato="${k}" class="${contatoDe(x) === k ? 'on' : ''}">${sitLbl(k, x.origem)}</button>`).join('')}</div>` : ''}</div>
+    <div class="chips row" style="margin-top:10px">${cfg.etiquetas.map(t => `<button data-eti="${esc(t)}" class="${(x.etiquetas || []).includes(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>${(() => { const gr = contatoGrupo(x); return `<div class="chips row" style="margin-top:10px"><span class="note">Contato:</span>${MARCAS.map(([k, g, lab]) => `<button data-contato="${k}" class="${gr === g ? 'on' : ''}">${lab}</button>`).join('')}${['disc', 'bloq'].includes(gr) ? `<span class="tag c">${(CT_GRUPOS.find(c => c[0] === gr) || ['', ''])[1]}</span>` : ''}</div>` })()}</div>
    <div class="sec"><h3>${favIdx.length ? 'Mensagens' : sugIdx.length > 1 || mb ? 'Mensagens sugeridas' : 'Mensagem sugerida'}</h3>${favIdx.map(i => msgBox(i, sugIdx.includes(i))).join('')}${mb ? `<div class="msg" style="border-color:var(--hl)"><b>Linha bloqueada no discador · primeira mensagem</b> <span class="tag">Sugerida agora</span><pre>${esc(mb)}</pre><div class="row">${x.wa ? `<a class="wa" href="https://wa.me/${esc(x.wa)}?text=${encodeURIComponent(mb)}" target="_blank" rel="noopener" data-wasend="${esc(x.id)}" data-k="bloq">Abrir no WhatsApp</a>` : ''}</div></div>` : ''}${(() => { if (!ms.length) return '<p class="note">Nenhuma mensagem pronta.</p>'; const abertas = [...favIdx, ...(sugIdx.length ? sugIdx : [0]).filter(i => !favIdx.includes(i))], resto = ms.map((_, i) => i).filter(i => !abertas.includes(i)); return abertas.filter(i => !favIdx.includes(i)).map(i => msgBox(i, sugIdx.includes(i))).join('') + (resto.length ? `<details style="margin-top:6px"><summary>Ver as outras mensagens (${resto.length})</summary><p class="note" style="margin:4px 0 0">Toque na estrela para deixar uma mensagem sempre em cima.</p><div style="margin-top:8px">${resto.map(i => msgBox(i, false)).join('')}</div></details>` : '') })()}</div>
    <div class="sec"><h3>Dados do lead</h3><div class="f2">${f('nome', 'Nome')}${f('telefone', 'Telefone')}${s('interesse', 'Interesse', ['', ...cfg.interesses])}${f('valor', 'Valor do crédito', '200000')}${f('entrada', 'Entrada / parcela')}${f('horario', 'Melhor horário')}${f('conhece', 'Conhece consórcio?')}<label>Chegou em<input type="datetime-local" data-f="chegou" value="${esc((x.chegou || '').slice(0, 16))}"></label></div></div>
    <div class="sec"><h3>Ficha do cliente</h3><p class="note">Nunca coloque CPF aqui.</p><div class="f2">${f('cidade', 'Cidade')}${f('email', 'E-mail')}${f('profissao', 'Profissão')}${f('renda', 'Renda')}${f('parcela_ok', 'Parcela que cabe', 'R$ 200 a 300')}${f('familia', 'Família')}</div>
@@ -868,7 +884,7 @@ document.addEventListener('click', async e => {
     const zap = t.closest('[data-wazap]'), p = { eventos: zap ? addEv(x, 'whats', zap.dataset.wazap || null) : addEv(x, 'ligacao') };
     if (zap) p.wa_enviado = true;
     if (x.etapa === 'Novo') { p.etapa = 'Tentando contato'; p.__se = { etapa: 'Novo' }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'etapa', v: 'Tentando contato', ...(me ? { por: me } : {}) }] }
-    if (comSituacao(x) && contatoDe(x) === 'formulario') { p.contato = 'sem_resposta'; p.__se = { ...(p.__se || {}), contato: x.contato || null }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'contato', v: contatoLbl('sem_resposta'), ...(me ? { por: me } : {}) }] }
+    if (contatoDe(x) === 'formulario') { p.contato = 'sem_resposta'; p.__se = { ...(p.__se || {}), contato: x.contato || null }; p.eventos = [...p.eventos, { t: new Date().toISOString(), tipo: 'contato', v: 'Chamei, sem contato', ...(me ? { por: me } : {}) }] }
     const id = openId; setTimeout(() => { save(id, p); if (openId === id) drawer() }, 300); return
   }
   if (t.closest('[data-arqopen]')) { arqAberto = openId; drawer(); return }
@@ -880,7 +896,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.etapa) { arqAberto = null; const v = t.dataset.etapa; if (v !== x.etapa) { const p = { etapa: v, eventos: addEv(x, 'etapa', v) }; if (v !== 'Arquivado') p.motivo = ''; save(openId, p); drawer() } return }
   if (t.dataset.ret != null) { const d = Number(t.dataset.ret); save(openId, { retorno: d ? emDias(d) : '' }); drawer(); return }
   if (t.dataset.prox != null) { if (t.dataset.prox) openDr(t.dataset.prox); return }
-  if (t.dataset.contato) { save(openId, { contato: t.dataset.contato, eventos: addEv(x, 'contato', sitLbl(t.dataset.contato, x.origem)) }); drawer(); return }
+  if (t.dataset.contato) { save(openId, { contato: t.dataset.contato, eventos: addEv(x, 'contato', (MARCAS.find(m => m[0] === t.dataset.contato) || ['', '', t.dataset.contato])[2]) }); drawer(); return }
   if (t.dataset.eti) { const cur = x.etiquetas || [], v = t.dataset.eti; save(openId, { etiquetas: cur.includes(v) ? cur.filter(q => q !== v) : [...cur, v] }); drawer() }
   if (t.dataset.copy != null) { try { await navigator.clipboard.writeText(window.__msgs[t.dataset.copy] || ''); t.textContent = 'Copiado' } catch (_) { t.textContent = 'Não copiou' } }
 });
